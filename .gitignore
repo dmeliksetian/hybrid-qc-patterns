@@ -9,3 +9,6 @@ build/
 *.ckpt
 .python-version
 runs/
+
+# Maintainer/Claude working files, never published
+private/

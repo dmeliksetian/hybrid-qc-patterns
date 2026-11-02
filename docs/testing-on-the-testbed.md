@@ -38,7 +38,10 @@ This page only lists what matters for this repo; the cluster's own docs cover th
    --qpu=<name>`, 30-minute cap) and an IBM account configured in the cluster.
 7. **Credentials stay out of this repo.** They go in the cluster's `qrmi_config.json`
    (gitignored there; see "Configure credentials" in the installation guide). Open Plan
-   accounts work because we never use Qiskit Runtime sessions (QRMI `batch` mode).
+   accounts cannot submit session jobs, so only hardware-eligible (non-session) examples run
+   on hardware; simulator-only examples stay on simulators. The testbed config uses QRMI
+   `batch` mode, which the maintainer has tested on an Open Plan account both inside the
+   cluster and outside it (see `docs/execution-classes.md`).
 
 ## Running the integration tests
 

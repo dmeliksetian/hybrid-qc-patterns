@@ -15,7 +15,12 @@ plus a small helper library (`hybrid_patterns`) that handles the plumbing.
 | 3 | Variational loop | one allocation vs chained jobs with checkpoints | planned |
 | 4 | Error-mitigation wrapper | wraps patterns 1-3 | stretch |
 
-Patterns deliberately avoid Qiskit Runtime sessions, so Open Plan users can run everything.
+**Sessions policy.** Open Plan users cannot submit Qiskit Runtime session jobs, but some
+algorithms need sessions. So every example is either *hardware-eligible* (no session; runs on a
+simulator and on hardware, including Open Plan) or *simulator-only* (needs a session; developed,
+tested and validated on a simulator, and not run on Open Plan hardware). Test and validate on a
+simulator first; only try non-session algorithms on hardware. See
+[docs/execution-classes.md](docs/execution-classes.md). Patterns 1 and 2 are hardware-eligible.
 
 ## Layout
 

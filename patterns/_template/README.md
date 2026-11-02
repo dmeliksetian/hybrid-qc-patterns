@@ -3,6 +3,10 @@
 ## Problem
 What hybrid workload shape does this address? Who needs it?
 
+## Execution class
+`hardware-eligible` (no session; simulator first, then hardware) or `simulator-only`
+(needs a session; if so, say why). See `docs/execution-classes.md`.
+
 ## Slurm mechanism
 Dependency chain, job array, single allocation, ... and why.
 

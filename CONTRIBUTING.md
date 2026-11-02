@@ -22,7 +22,10 @@ README (problem, Slurm mechanism, tradeoffs, how to run, expected output). A pat
 
 ## Rules
 
-- No sessions-only features: everything should run on Open Plan.
+- Sessions: Open Plan cannot submit session jobs. Algorithms that need a session are allowed
+  but are *simulator-only*: develop, test and validate them on a simulator and never run them
+  on Open Plan hardware. Only non-session algorithms are tried on hardware. Declare the class
+  in your pattern README; see `docs/execution-classes.md`.
 - No credentials in the repo. Use environment variables.
 - Do not copy code from GPL-licensed projects (for example spank-plugins); link to them instead.
 - Keep Qiskit 2.x compatibility; avoid deprecated APIs.

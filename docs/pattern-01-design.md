@@ -7,8 +7,8 @@ already exist in `src/hybrid_patterns/`.
 ## Goal
 Show the canonical "QPU produces samples, a large classical job consumes them" shape as
 two (optionally three) chained Slurm jobs, runnable end to end on a simulator with no
-Slurm, and on the testbed with real Slurm dependencies. Open Plan compatible: job mode
-only, no Runtime sessions.
+Slurm, and on the testbed with real Slurm dependencies. Execution class: hardware-eligible (no
+Runtime session, so it can run on Open Plan hardware in job or batch mode); see `docs/execution-classes.md`.
 
 ## Workflow
 
@@ -95,5 +95,5 @@ the samples cover the space, so tests should assert the variational bound, not t
 4. Layout as proposed.
 
 ## Out of scope
-Second post-processing workload (open question), mitigation wrapper, sessions,
-multi-QPU, Qiskit Ecosystem submission.
+Second post-processing workload (open question), mitigation wrapper, session-based (simulator-only)
+variants, multi-QPU, Qiskit Ecosystem submission.
