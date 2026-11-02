@@ -23,14 +23,15 @@ Patterns deliberately avoid Qiskit Runtime sessions, so Open Plan users can run 
 src/hybrid_patterns/   helper library: checkpointing, provenance, Slurm script rendering, retries
 patterns/              one directory per pattern (copy _template/ to start a new one)
 tests/                 unit tests (simulators only; run in CI)
-docs/                  design notes and testbed instructions
+docs/                  design notes, helper guide (docs/helpers.md), testbed instructions
 ```
 
 ## Testbed
 
 Integration tests target the
 [slurm-qiskit-cluster](https://github.com/dmeliksetian/slurm-qiskit-cluster) testbed
-(QRMI + SPANK plugins). Unit tests need only a simulator.
+(QRMI + SPANK plugins). Unit tests need only a simulator. How to run the integration
+tests: [docs/testing-on-the-testbed.md](docs/testing-on-the-testbed.md).
 
 ## Install (development)
 
