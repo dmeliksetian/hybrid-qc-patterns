@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hybrid-qc-patterns"
+version = "0.0.1"
+description = "Hybrid quantum-classical workflow patterns and helpers for Qiskit on Slurm"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+dependencies = ["qiskit>=2.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.5", "qiskit-aer"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+markers = ["integration: needs the slurm-qiskit-cluster testbed (skipped in CI)"]
+addopts = "-m 'not integration'"
+
+[tool.ruff]
+line-length = 100
