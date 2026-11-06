@@ -43,8 +43,13 @@ tests: [docs/testing-on-the-testbed.md](docs/testing-on-the-testbed.md).
 
 ```bash
 pip install -e ".[dev]"
+ruff check .
 pytest
 ```
+
+CI runs both on every pull request and on pushes to `main`, across Python 3.10 and 3.12 and
+Qiskit 2.0.x and the latest 2.x. Integration tests (`-m integration`) need the Slurm testbed
+and are not run in CI.
 
 Requires Python 3.10+ and Qiskit 2.x.
 
