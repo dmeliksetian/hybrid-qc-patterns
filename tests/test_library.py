@@ -6,7 +6,6 @@ from hybrid_patterns import provenance
 from hybrid_patterns.checkpoint import atomic_write_json, read_json
 from hybrid_patterns.retry import with_backoff
 from hybrid_patterns.rundir import RunDir
-from hybrid_patterns.slurm import SbatchJob, SlurmError, render_script, submit_chain
 
 
 def test_atomic_write_roundtrip_and_no_temp_left(tmp_path):
@@ -66,68 +65,6 @@ def test_retry_caps_delay():
             sleep=sleeps.append,
         )
     assert sleeps == [10, 15, 15, 15]
-
-
-def test_render_script_golden():
-    job = SbatchJob(
-        name="demo",
-        command="python -u run.py",
-        partition="quantum",
-        directives=["--gres=qpu:1", "--qpu=ibm_x"],
-        time="00:10:00",
-        output="logs/%j.out",
-        env={"A": "b c"},
-        setup=["source /shared/pyenv/bin/activate"],
-    )
-    assert render_script(job) == (
-        "#!/bin/bash\n"
-        "#SBATCH --job-name=demo\n"
-        "#SBATCH --partition=quantum\n"
-        "#SBATCH --nodes=1\n"
-        "#SBATCH --ntasks=1\n"
-        "#SBATCH --cpus-per-task=1\n"
-        "#SBATCH --time=00:10:00\n"
-        "#SBATCH --output=logs/%j.out\n"
-        "#SBATCH --gres=qpu:1\n"
-        "#SBATCH --qpu=ibm_x\n"
-        "\n"
-        "set -euo pipefail\n"
-        "\n"
-        "export A='b c'\n"
-        "source /shared/pyenv/bin/activate\n"
-        "python -u run.py\n"
-    )
-
-
-class FakeRun:
-    def __init__(self, fail_on=None):
-        self.calls, self.fail_on, self.n = [], fail_on, 0
-
-    def __call__(self, cmd, **kw):
-        self.calls.append(cmd)
-        if cmd[0] == "scancel":
-            return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
-        self.n += 1
-        if self.n == self.fail_on:
-            return type("R", (), {"returncode": 1, "stdout": "", "stderr": "invalid partition"})()
-        return type("R", (), {"returncode": 0, "stdout": f"{100 + self.n};cluster\n", "stderr": ""})()
-
-
-def test_submit_chain_dependencies():
-    run = FakeRun()
-    assert submit_chain(["a.sh", "b.sh", "c.sh"], run=run) == ["101", "102", "103"]
-    assert run.calls[0] == ["sbatch", "--parsable", "a.sh"]
-    assert run.calls[1] == [
-        "sbatch", "--parsable", "--dependency=afterok:101", "--kill-on-invalid-dep=yes", "b.sh"
-    ]
-    assert "--dependency=afterok:102" in run.calls[2]
-
-
-def test_submit_chain_cancels_earlier_jobs_on_failure():
-    run = FakeRun(fail_on=2)
-    with pytest.raises(SlurmError, match="invalid partition"):
-        submit_chain(["a.sh", "b.sh"], run=run)
-    assert run.calls[-1] == ["scancel", "101"]
 
 
 def test_rundir_manifest_and_status(tmp_path):

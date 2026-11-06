@@ -5,7 +5,7 @@
         samples.json      written by the sample stage
         provenance.json   one entry per stage
         result.json       written by the postprocess stage
-        scripts/ logs/    rendered sbatch scripts and Slurm output
+        logs/             Slurm output
 """
 
 from datetime import datetime, timezone
@@ -38,7 +38,7 @@ class RunDir:
         """Make a new run directory; refuse to reuse an existing one.
 
         ``stages`` are the stage names, all starting as ``pending``. ``run_id`` defaults to
-        a UTC timestamp. Also creates ``scripts/`` and ``logs/``: Slurm does not create the
+        a UTC timestamp. Also creates ``logs/``: Slurm does not create the
         directory of ``#SBATCH --output``, and the job fails without a log if it is missing.
         Raises FileExistsError if ``<root>/<run_id>`` already exists.
         """
@@ -46,7 +46,6 @@ class RunDir:
             run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         run = cls(Path(root) / run_id)
         run.path.mkdir(parents=True, exist_ok=False)
-        (run.path / "scripts").mkdir()
         (run.path / "logs").mkdir()
         atomic_write_json(
             run.manifest_path,
@@ -78,10 +77,6 @@ class RunDir:
     @property
     def result_path(self):
         return self.path / "result.json"
-
-    @property
-    def scripts_dir(self):
-        return self.path / "scripts"
 
     @property
     def logs_dir(self):

@@ -4,12 +4,15 @@ Small, dependency-light plumbing for chained hybrid jobs. Import from the submod
 `from hybrid_patterns.rundir import RunDir`. Everything is plain Python plus Qiskit's
 version lookup; nothing here touches a QPU or needs Slurm to import.
 
+There is deliberately no helper that writes or submits sbatch scripts. Job scripts are
+plain `.sbatch` files you read and edit, and chaining is a few lines of `sbatch` in a
+`submit.sh`; see `examples/two_stage_chain/`.
+
 | Module | Use it to |
 |---|---|
 | `rundir` | create the shared run directory and track per-stage status |
 | `checkpoint` | read/write JSON without ever exposing a half-written file |
 | `provenance` | record versions, Slurm ids and backend info next to results |
-| `slurm` | render sbatch scripts and submit them as a dependency chain |
 | `retry` | retry flaky calls with exponential backoff |
 
 ## The idea
@@ -22,33 +25,34 @@ output. That makes every stage re-runnable on its own.
 <root>/<run_id>/
     manifest.json     schema version, run_id, per-stage status
     provenance.json   one entry per stage
-    scripts/          rendered sbatch scripts
     logs/             Slurm stdout/stderr
     ...               your stage outputs (JSON via checkpoint)
 ```
 
 ## Example (generic, two stages)
 
-```python
-from pathlib import Path
-from hybrid_patterns.rundir import RunDir
-from hybrid_patterns.slurm import SbatchJob, render_script, submit_chain
+The Slurm side is plain files. `a.sbatch` and `b.sbatch` are ordinary job scripts that
+read `$RUN_DIR`; `submit.sh` chains them:
 
-# At submit time
-run = RunDir.create("/shared/data/my-runs", stages=["stage_a", "stage_b"])
-jobs = [
-    SbatchJob(name="a", command=f"python -u a.py --run-dir {run.path}",
-              output=f"{run.logs_dir}/%j-a.out"),
-    SbatchJob(name="b", command=f"python -u b.py --run-dir {run.path}",
-              output=f"{run.logs_dir}/%j-b.out"),
-]
-scripts = []
-for job in jobs:
-    path = run.scripts_dir / f"{job.name}.sbatch"
-    path.write_text(render_script(job))
-    scripts.append(path)
-print(submit_chain(scripts))  # b starts only if a succeeded
+```bash
+RUN_DIR=$(python -c 'import sys; from hybrid_patterns.rundir import RunDir;
+print(RunDir.create(sys.argv[1], ["stage_a", "stage_b"]).path)' /shared/data/my-runs)
+
+export RUN_DIR          # sbatch passes the environment to the jobs
+
+A=$(sbatch --parsable --output="$RUN_DIR/logs/%j-a.out" a.sbatch)
+B=$(sbatch --parsable \
+    --output="$RUN_DIR/logs/%j-b.out" \
+    --dependency=afterok:$A --kill-on-invalid-dep=yes b.sbatch) || { scancel $A; exit 1; }
 ```
+
+A complete version is `examples/two_stage_chain/submit.sh`. Start each `.sbatch` with
+`set -euo pipefail` so a failing setup line fails the job; that is what makes `afterok`
+meaningful.
+
+Pass `RUN_DIR` by exporting it, not with `sbatch --export=ALL,RUN_DIR=...`: on the testbed
+the latter makes slurmd fetch the user environment and crash with `clone: Operation not
+permitted`.
 
 ```python
 # Inside a.py
@@ -69,8 +73,7 @@ run.mark("stage_a", "done")
 
 ## Module notes
 
-**`rundir.RunDir`** — `create` refuses to reuse an existing id and makes `scripts/` and
-`logs/` (Slurm does not create the `--output` directory; a missing one loses the log).
+**`rundir.RunDir`** — `create` refuses to reuse an existing id and makes `logs/` (Slurm does not create the `--output` directory; a missing one loses the log).
 `mark(stage, status, **info)` takes `pending|running|done|failed`. Stages run one after
 another under `afterok`, so the manifest is rewritten whole without locking; do not mark
 the same stage from parallel tasks.
@@ -82,15 +85,6 @@ data. On failure the old file is kept and the temp file removed.
 **`provenance`** — records only an allowlist of environment variables (`ENV_KEYS`),
 because the real environment holds API keys on the testbed. `record_stage` updates one
 key of `provenance.json` and leaves the others alone.
-
-**`slurm`** — `SbatchJob` holds the options; site-specific ones go in `directives`
-(e.g. `--gres=qpu:1`). `env` values are shell-quoted, but `setup` and `command` are
-inserted as written, so `shlex.quote` any path you interpolate. Scripts run with
-`set -euo pipefail`, which is what makes `afterok` meaningful. `submit_chain` adds
-`--dependency=afterok:<previous>` and `--kill-on-invalid-dep=yes`, so a failed stage
-cancels the rest instead of leaving them pending forever, and it cancels
-already-submitted jobs if a later `sbatch` fails. Its `run`/`sbatch`/`scancel` arguments
-exist for testing with a fake runner.
 
 **`retry.with_backoff`** — retries only the exceptions in `retry_on` (default
 `ConnectionError`, `TimeoutError`), waits `base_delay * 2**n` capped at `max_delay`, and
@@ -106,10 +100,9 @@ anything that may already have reached the QPU, or you can pay for the same work
   `ibm-quantum-compute-service` type and `QRMI_IBM_QCS_*` variables. Never use the old
   `qiskit-runtime-service` / `QRMI_IBM_QRS_*` names (they stop working on 2026-11-21).
 - Python packages come from `/shared/pyenv`; `hybrid_patterns` is not installed there,
-  so add the repo's `src/` to `PYTHONPATH` in the job's `setup` lines.
+  so add the repo's `src/` to `PYTHONPATH` in the `.sbatch` file.
 
 ## Testing your own code
 
-`tests/test_library.py` shows each helper under test, including a fake `sbatch` runner
-for `submit_chain`. Unit tests must not need Slurm or a QPU; mark anything that does
+`tests/test_library.py` shows each helper under test, and the example's tests run `submit.sh` against a fake `sbatch`. Unit tests must not need Slurm or a QPU; mark anything that does
 `@pytest.mark.integration`.

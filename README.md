@@ -25,7 +25,7 @@ simulator first; only try non-session algorithms on hardware. See
 ## Layout
 
 ```
-src/hybrid_patterns/   helper library: checkpointing, provenance, Slurm script rendering, retries
+src/hybrid_patterns/   helper library: run directory, checkpointing, provenance, retries
 patterns/              one directory per pattern (copy _template/ to start a new one)
 examples/              small runnable samples (examples/two_stage_chain: sample -> postprocess)
 tests/                 unit tests (simulators only; run in CI)
