@@ -17,7 +17,7 @@ Copy `patterns/_template/` to `patterns/NN-your-pattern/` and fill in every sect
 README (problem, Slurm mechanism, tradeoffs, how to run, expected output). A pattern needs:
 
 - a runnable example that works on a simulator,
-- a Slurm script (rendered via `hybrid_patterns`, not hand-copied),
+- hand-written `.sbatch` scripts and a `submit.sh` that chains them (no generated scripts),
 - at least one unit test; integration tests on the testbed are marked `@pytest.mark.integration`. See `docs/testing-on-the-testbed.md`.
 
 ## Rules

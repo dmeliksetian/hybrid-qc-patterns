@@ -39,14 +39,13 @@ runs/<run_id>/
   result.json        postprocess output (energy estimate, subspace dim, iterations)
 ```
 Writes are atomic (temp file then rename), so a half-written file is never read as input.
-`run_id` is passed via sbatch `--export`, so the postprocess job knows where to look.
+The run directory is passed to the jobs as an exported `RUN_DIR` environment variable, so the postprocess job knows where to look.
 
 ## Library surface (`hybrid_patterns`), only what this pattern needs
 - `provenance.collect(...)` / `write(path)`: versions, backend, job ids.
 - `checkpoint.atomic_write_json` / `read_json` (loop-state checkpointing is for pattern 3).
-- `slurm.render_script(template, **params)` and `slurm.submit_chain([...])` returning job
-  ids. Rendering is pure string work, so it is unit-testable without Slurm. Submission
-  shells out to `sbatch --parsable`.
+- No Slurm helper: hand-written `.sbatch` files and a short `submit.sh` that chains them
+  with `sbatch --parsable --dependency=afterok`.
 - `retry.with_backoff(fn, ...)` around the QPU submit, bounded attempts, only for
   transient errors.
 
@@ -73,7 +72,7 @@ the samples cover the space, so tests should assert the variational bound, not t
 | duplicate submit | sample stage refuses to overwrite an existing `samples.json` unless `--force` |
 
 ## Testing
-- Unit (CI, simulator only): script rendering golden files, atomic writes, provenance
+- Unit (CI, simulator only): atomic writes, provenance
   fields, retry logic with a fake that fails N times, full sample+postprocess in-process
   on a tiny system via Aer.
 - Integration (`@pytest.mark.integration`, testbed only): submit the real chain with

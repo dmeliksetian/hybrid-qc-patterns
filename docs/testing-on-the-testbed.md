@@ -12,8 +12,9 @@ This page only lists what matters for this repo; the cluster's own docs cover th
 - [UPGRADING.md](https://github.com/dmeliksetian/slurm-qiskit-cluster/blob/v0.3.0/UPGRADING.md):
   the QRMI rename (below)
 
-> Status: the steps below were run on v0.3.0 (2026-11-02) with `tests/test_slurm_chain_integration.py`
-> (helpers only, simulator-free, no QPU). The QPU path has **not** been tested.
+> Status: the steps below were run on v0.3.0 (2026-11-06) with `tests/test_slurm_chain_integration.py`,
+> which runs `examples/two_stage_chain/submit.sh` for real (simulator only, no QPU): 2 passed
+> in about 9 s. The QPU path has **not** been tested.
 
 ## Important points
 
@@ -55,12 +56,26 @@ PYTHONPATH=src pytest -m integration
 ```
 
 `pyproject.toml` deselects integration tests by default, and the `-m` on the command line
-overrides that (verified: `13 deselected, 2 selected`). CI never runs them. The container
+overrides that (verified: `14 deselected, 2 selected`). CI never runs them. The container
 user is `root`; Python is 3.12 in `/shared/pyenv`.
+
+## Troubleshooting
+
+- **Never pass `sbatch --export=ALL,VAR=value`** (or any `--export`). On this testbed it
+  makes slurmd fetch the user environment and die with `fatal: clone: Operation not
+  permitted`; the node's container restarts, the job hangs in `R` with no log file, and
+  the node shows `NOT_RESPONDING`. `export VAR` in the submitting shell instead; sbatch
+  passes the environment on by default.
+- **Node stuck `NOT_RESPONDING` after a container restart** (`slurmctld.log` shows `No
+  route to host`): the controller kept the node's old IP. Run `scontrol reconfigure` from
+  the login node, then `scancel` the stuck jobs.
+- Check that the cluster itself is fine with a trivial job before blaming the repo:
+  `sbatch --wait -w c1 --wrap hostname`.
+- `podman`, not `docker`: `podman ps`, `podman exec -it login bash`.
 
 ## Writing an integration test
 
-- Submit through the same helper code the patterns use (`hybrid_patterns.slurm`), with run
+- Submit through the same `submit.sh` the example uses, with run
   directories under `/shared/data/...`.
 - Assert on outcomes, not on timing: final `manifest.json` stage statuses, output files,
   and job ordering from `sacct -j <ids> --format=JobID,State,Start,End` (accounting is

@@ -1,15 +1,14 @@
-"""Integration test: the helpers drive a real two-stage Slurm chain.
+"""Integration test: examples/two_stage_chain/submit.sh drives a real Slurm chain.
 
 Run on the testbed login node (see docs/testing-on-the-testbed.md):
 
     PYTHONPATH=src pytest -m integration
 
-The checkout must live under /shared so every node sees it. Stages are generic and need
-no QPU: stage "a" writes a file, stage "b" reads it.
+The checkout must live under /shared so every node sees it. No QPU is needed.
 """
 
 import os
-import shlex
+import re
 import shutil
 import subprocess
 import time
@@ -21,37 +20,14 @@ import pytest
 
 from hybrid_patterns.checkpoint import read_json
 from hybrid_patterns.rundir import RunDir
-from hybrid_patterns.slurm import SbatchJob, render_script, submit_chain
 
 pytestmark = pytest.mark.integration
 
 SRC = Path(__file__).resolve().parents[1] / "src"
+EXAMPLE = SRC.parent / "examples" / "two_stage_chain"
 ROOT = Path(os.environ.get("HYBRID_TEST_RUNS_ROOT", "/shared/data/hybrid-runs"))
 TERMINAL = ("COMPLETED", "FAILED", "CANCELLED", "TIMEOUT", "NODE_FAIL", "OUT_OF_MEMORY")
 TIMEOUT_S = 180
-
-STAGE_A = """
-import sys
-from hybrid_patterns.checkpoint import atomic_write_json
-from hybrid_patterns.rundir import RunDir
-run = RunDir(sys.argv[1])
-run.mark("a", "running")
-if sys.argv[2] == "fail":
-    run.mark("a", "failed", error="requested")
-    sys.exit(1)
-atomic_write_json(run.path / "a.json", {"x": 41})
-run.mark("a", "done")
-"""
-
-STAGE_B = """
-import sys
-from hybrid_patterns.checkpoint import atomic_write_json, read_json
-from hybrid_patterns.rundir import RunDir
-run = RunDir(sys.argv[1])
-run.mark("b", "running")
-atomic_write_json(run.path / "b.json", {"x": read_json(run.path / "a.json")["x"] + 1})
-run.mark("b", "done")
-"""
 
 
 @pytest.fixture(autouse=True)
@@ -63,29 +39,24 @@ def _need_slurm():
 
 
 @pytest.fixture
-def run_dir():
-    run = RunDir.create(ROOT, ["a", "b"], run_id=f"it-{uuid.uuid4().hex[:8]}")
-    yield run
-    shutil.rmtree(run.path, ignore_errors=True)
+def root():
+    path = ROOT / f"it-{uuid.uuid4().hex[:8]}"
+    path.mkdir(parents=True)
+    yield path
+    shutil.rmtree(path, ignore_errors=True)
 
 
-def _submit(run, mode):
-    """Submit the chain; return (job ids, sacct start time just before submission)."""
+def _submit(root, *sample_args):
+    """Run submit.sh; return (RunDir, job ids, sacct start time just before submission)."""
     since = (datetime.now() - timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%S")
-    setup = ["source /shared/pyenv/bin/activate", f"export PYTHONPATH={shlex.quote(str(SRC))}"]
-    scripts = []
-    for name, code, extra in (("a", STAGE_A, mode), ("b", STAGE_B, "")):
-        job = SbatchJob(
-            name=f"it-{name}",
-            command=f"python -c {shlex.quote(code)} {shlex.quote(str(run.path))} {extra}".strip(),
-            output=f"{run.logs_dir}/%j-{name}.out",
-            error=f"{run.logs_dir}/%j-{name}.err",
-            setup=setup,
-        )
-        path = run.scripts_dir / f"{name}.sbatch"
-        path.write_text(render_script(job))
-        scripts.append(path)
-    return submit_chain(scripts), since
+    out = subprocess.run(
+        ["bash", str(EXAMPLE / "submit.sh"), str(root), *sample_args],
+        capture_output=True, text=True, check=True,
+        env={**os.environ, "PYTHONPATH": str(SRC)},
+    ).stdout
+    run = RunDir(re.search(r"^run dir: (.+)$", out, re.MULTILINE).group(1))
+    ids = [re.search(rf"^{k} job: (\d+)$", out, re.MULTILINE).group(1) for k in ("sample", "postprocess")]
+    return run, ids, since
 
 
 def _sacct(ids, since):
@@ -111,23 +82,23 @@ def _wait(ids, since):
     pytest.fail(f"jobs {ids} not finished after {TIMEOUT_S}s: {_sacct(ids, since)}")
 
 
-def test_chain_runs_in_order(run_dir):
-    ids, since = _submit(run_dir, "ok")
+def test_chain_runs_in_order(root):
+    run, ids, since = _submit(root)
     a, b = ids
     rows = _wait(ids, since)
     assert rows[a][1] == "COMPLETED" and rows[b][1] == "COMPLETED", rows
-    assert read_json(run_dir.path / "b.json") == {"x": 42}
-    assert {s["status"] for s in run_dir.manifest()["stages"].values()} == {"done"}
+    assert read_json(run.result_path)["ghz_weight"] == 1.0
+    assert {s["status"] for s in run.manifest()["stages"].values()} == {"done"}
     fmt = "%Y-%m-%dT%H:%M:%S"
     assert datetime.strptime(rows[b][2], fmt) >= datetime.strptime(rows[a][3], fmt)
 
 
-def test_failed_first_stage_cancels_second(run_dir):
-    ids, since = _submit(run_dir, "fail")
+def test_failed_first_stage_cancels_second(root):
+    run, ids, since = _submit(root, "--num-qubits", "0")  # sample.py fails on 0 qubits
     a, b = ids
     rows = _wait(ids, since)
     assert rows[a][1] == "FAILED", rows
     assert rows[b][1].startswith("CANCELLED"), rows
-    assert not (run_dir.path / "b.json").exists()
-    stages = run_dir.manifest()["stages"]
-    assert stages["a"]["status"] == "failed" and stages["b"]["status"] == "pending"
+    assert not run.result_path.exists()
+    stages = run.manifest()["stages"]
+    assert stages["sample"]["status"] == "failed" and stages["postprocess"]["status"] == "pending"
