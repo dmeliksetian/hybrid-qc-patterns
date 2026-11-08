@@ -1,0 +1,37 @@
+name: New pattern proposal
+description: Propose a hybrid workflow pattern for the catalog
+labels: [pattern-proposal]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What hybrid workload shape does this address, and who needs it?
+    validations:
+      required: true
+  - type: dropdown
+    id: execution-class
+    attributes:
+      label: Execution class
+      description: See docs/execution-classes.md. Simulator-only means it needs a Runtime session.
+      options:
+        - hardware-eligible (no session)
+        - simulator-only (needs a session; say why below)
+    validations:
+      required: true
+  - type: textarea
+    id: slurm
+    attributes:
+      label: Slurm mechanism
+      description: Dependency chain, job array, single allocation, ... and why.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Example workload
+      description: A small workload that runs on a simulator without Slurm.
+  - type: textarea
+    id: tradeoffs
+    attributes:
+      label: Tradeoffs and open questions

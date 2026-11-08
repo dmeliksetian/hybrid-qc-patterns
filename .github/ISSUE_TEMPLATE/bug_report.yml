@@ -1,0 +1,30 @@
+name: Bug report
+description: Something in the helper library, an example or a pattern does not work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran, what you expected, what you got.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: Exact commands. Say whether it ran locally or on the Slurm testbed.
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Python, Qiskit, this repo's commit, testbed version if used.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or tracebacks
+      description: Remove credentials and API keys before pasting.
+      render: text
