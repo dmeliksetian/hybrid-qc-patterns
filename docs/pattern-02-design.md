@@ -1,87 +1,178 @@
-# Pattern 2 design: status tracking for job arrays
+# Design: Pattern 2, Batch fan-out
 
-Status: implemented in `src/hybrid_patterns/rundir.py`. Usage is in
-[helpers.md](helpers.md); a runnable example is `examples/array_fan_out/`.
+Status: **partly implemented.** The array mechanics and per-task status tracking exist, with a
+generic example (`examples/array_fan_out/`, GHZ sampling). The realistic workload and the
+items marked **Open** below are not decided or built. Library helpers listed under "Library
+surface" exist in `src/hybrid_patterns/`. Usage is in [helpers.md](helpers.md).
 
-## Problem
+## Goal
+Show the "run many independent quantum or simulator tasks, then combine the results" shape
+as one Slurm job array followed by a collect job. It must run end to end locally on a
+simulator with no Slurm, and on the testbed with real Slurm dependencies. Execution class:
+hardware-eligible (independent tasks need no Runtime session); see
+[execution-classes.md](execution-classes.md).
 
+## Workflow
+
+```
+ sbatch --array=0-N-1%K work.sbatch ──afterok──▶ sbatch collect.sbatch
+   (N independent tasks, K at a time)             (checks all N, merges results)
+   each writes out/<task>.json                    writes result.json
+```
+
+1. **work** array: task `i` (`SLURM_ARRAY_TASK_ID`) reads its inputs, runs the quantum or
+   simulator step, writes `out/<i>.json`, and records its own status in
+   `tasks/fanout/<i>.json`.
+2. **collect** job: starts only if every array task exited 0
+   (`--dependency=afterok:<array job> --kill-on-invalid-dep=yes`). It first calls
+   `RunDir.summarize`, which verifies that all N task files say `done`, then merges
+   `out/*.json` into `result.json`.
+
+Tasks are independent: no task reads another task's output, and the only coupling is the run
+directory on a shared filesystem. `%K` caps how many tasks run at once.
+
+**Open: mapping tasks to inputs.** The example uses the task id as the random seed. A real
+workload needs a rule such as "task `i` runs parameter point `i` of a sweep" or "task `i`
+runs circuit `i` from an input file". Decide when the workload is chosen.
+
+## Run directory contract
+```
+<root>/<run_id>/
+  manifest.json            schema version, run_id, stage statuses (fanout, collect)
+  tasks/fanout/<i>.json    per-task status, written only by task i
+  out/<i>.json             per-task result, written only by task i
+  result.json              collect output
+  logs/                    Slurm output, one file per array task (%A_%a)
+```
+All writes are atomic (temp file then rename). The run directory is passed to the jobs as an
+exported `RUN_DIR` environment variable, and `NUM_TASKS` to the collect job. `provenance.json`
+is not written by the current example (see "Open" under Library surface).
+
+## Library surface (`hybrid_patterns`), only what this pattern needs
+- `RunDir.create(root, ["fanout", "collect"])`: run directory with `logs/`.
+- `RunDir.stage(name, task=i)`: context manager that writes the task's status to its own
+  file (`running`, then `done`, or `failed` with an `error`, including on SIGTERM), and never
+  touches the manifest. `mark_task` is the lower-level call.
+- `RunDir.tasks(stage)` and `RunDir.summarize(stage, expected)`: read the task files and fold
+  them into the manifest (see "Status tracking").
+- `RunDir.stage(name)` without `task`: status of the collect stage, which runs alone.
+- `checkpoint.atomic_write_json` / `read_json` for task outputs.
+- No Slurm helper: hand-written `.sbatch` files and a short `submit.sh`.
+- **Open: provenance.** `provenance.record_stage` rewrites a single shared `provenance.json`,
+  so it must not be called from parallel tasks. A per-task layout is needed (for example
+  `tasks/fanout/<i>.provenance.json` merged by the collect stage).
+- **Open: retries.** `retry.with_backoff` should wrap QPU job submission in a task once the
+  example uses a real backend.
+
+## Backend selection
+Not implemented in the example, which uses a local statevector sampler. For consistency the
+pattern should use the same convention as Pattern 1 ([pattern-01-design.md](pattern-01-design.md)):
+one environment variable, `HYBRID_BACKEND`, defaulting to a local simulator, with credentials
+from the environment only.
+
+**Open: concurrency on hardware.** Many array tasks submitting to one QPU resource at once
+interacts with the quantum partition's limits (`quantum`, node `q1`, 30-minute cap on the
+testbed). Choose `%K` for hardware runs deliberately, and measure before claiming anything.
+
+## Example workload
+Currently generic: each task samples a 4-qubit GHZ circuit with its task id as seed, and
+collect merges the counts and computes the GHZ weight. This exists only to exercise the
+mechanics. **Open:** a realistic workload, for example a parameter sweep over circuits on a
+simulator, with a merge step that does real analysis. See the Pattern 2 seed issues in
+[seed-issues.md](seed-issues.md).
+
+## Status tracking for concurrent tasks
+
+### Problem
 `RunDir.mark` reads all of `manifest.json`, edits one stage, and rewrites the file
-(`atomic_write_json`). The atomic rename protects readers from partial files, but not
-writers from each other: two array tasks that call `mark` at the same time both read the
-old manifest, and the later rename silently discards the earlier task's update (lost
-update). `RunDir.mark` therefore needs a single writer at a time, while Pattern 2 (batch
-fan-out as a Slurm job array) has many tasks reporting on the same stage.
+(`atomic_write_json`). The atomic rename protects readers from partial files, but not writers
+from each other: two array tasks that call `mark` at the same time both read the old
+manifest, and the later rename silently discards the earlier task's update (lost update).
+`mark` therefore needs a single writer at a time, while an array has many tasks reporting on
+the same stage.
 
-Requirements: N concurrent tasks each report `running`/`done`/`failed`; a final stage
-(`afterok` on the whole array) can tell whether every task finished; no updates are lost;
-works on the testbed's shared mount.
+Requirements: N concurrent tasks each report `running`/`done`/`failed`; the collect stage can
+tell whether every task finished; no updates are lost; it works on the testbed's shared
+mount.
 
-## Filesystem semantics that matter
-
+### Filesystem semantics that matter
 The testbed shares `/shared` as a bind mount of a host directory, visible on every node.
 Treat it as NFS-like even if the underlying behavior is better:
 
 - `rename(2)` within one directory is atomic, and `atomic_write_json` already relies on it.
-- Readers may briefly see stale directory entries or file attributes (attribute and
-  lookup caching). Do not assume a just-created file is visible to another node instantly.
-- `fcntl`/`flock` advisory locks are unreliable on NFS: `flock` may be emulated or local
-  to one client, and `fcntl` locks need a working lock daemon. Neither is guaranteed to
-  work across nodes on a bind mount of a host directory, and a failed lock would silently
-  bring the lost-update bug back.
+- Readers may briefly see stale directory entries or file attributes. Do not assume a
+  just-created file is visible to another node instantly.
+- `fcntl`/`flock` advisory locks are unreliable on NFS: `flock` may be emulated or local to
+  one client, and `fcntl` locks need a working lock daemon. Neither is guaranteed to work
+  across nodes on a bind mount of a host directory, and a failed lock would silently bring
+  the lost-update bug back.
 - Appends from multiple clients are not safe.
 
 So the design avoids locks entirely and uses only atomic rename.
 
-## Design
+### Design
+One status file per array task, plus an on-demand aggregator.
 
-**One status file per array task, plus an on-demand aggregator.**
-
-- Each task writes only `tasks/<stage>/<task>.json` (via `atomic_write_json`), holding
-  status, timestamps and `error`. No file has two writers, so there is nothing to race on.
-  A task killed mid-write leaves its previous file intact, and a requeued task overwrites
-  only its own file.
+- Each task writes only `tasks/<stage>/<task>.json`, holding status, timestamps and `error`.
+  No file has two writers, so there is nothing to race on. A task killed mid-write leaves its
+  previous file intact, and a requeued task overwrites only its own file.
 - Array tasks never write `manifest.json`. It is not kept live during the array.
-- The stage that runs `afterok` on the array calls `RunDir.summarize(stage, expected)`.
-  It is the only manifest writer for that stage: it lists the task files, records the
-  counts, and marks the stage `done` only if every expected task is done.
+- The collect stage calls `RunDir.summarize(stage, expected)`, the only manifest writer for
+  that stage. It marks the stage `done` only if every expected task is done; otherwise it
+  marks it `failed`, records the ids that are not done, and raises so the job exits
+  non-zero.
 - The manifest records counts (`total/done/failed/running/missing`) and, on failure, the ids
-  of tasks that are not done (`not_done`). Full error text stays in the per-task files.
-
-Layout under the run directory:
-
-```
-tasks/<stage>/<task>.json   {"status": ..., "<status>_utc": ..., "error": ...}
-```
-
-## API
+  in `not_done`. Full error text stays in the per-task files.
 
 ```python
 with run.stage("fanout", task=int(os.environ["SLURM_ARRAY_TASK_ID"])):
-    ...                       # writes tasks/fanout/<id>.json, never manifest.json
+    ...                                # writes tasks/fanout/<id>.json, never manifest.json
 
-run.tasks("fanout")           # {task_id: entry} from the per-task files
-run.summarize("fanout", expected=64)   # in the collect stage: marks the stage done only
-                                       # if all 64 are done, else marks it failed and raises
+run.tasks("fanout")                    # {task_id: entry} from the per-task files
+run.summarize("fanout", expected=64)   # in the collect stage
 ```
 
-`expected` is a count (ids `0..N-1`) or an iterable of ids, for `--array=1-10` or sparse
-ids. The collect stage runs under `--dependency=afterok:<array job id>`, so it only starts
-when every task exited 0; `summarize` then double-checks the files and fails loudly on a
-missing, running or `failed` entry rather than trusting the dependency alone.
+`expected` is a count (ids `0..N-1`) or an iterable of ids, for `--array=1-10` or sparse ids.
 
-## Limits
-
+### Limits
 - One small file per task: intended for hundreds to low thousands of tasks per stage.
-- The manifest entry for the stage is updated only when `summarize` runs, not while tasks
-  are running. Use `run.tasks(stage)` to look at live progress.
+- The manifest entry for the fan-out stage is updated only when `summarize` runs. Use
+  `run.tasks(stage)` for live progress.
 - A task cancelled while pending writes no file, so it counts as `missing`, never as done.
 - A directory listing on a shared mount can lag, so `summarize` checks for each expected id
   instead of trusting the number of files found.
 - No attempt counter: a requeued task overwrites its own file.
-- Throttled arrays (`--array=0-99%10`, as in the example) work unchanged.
 
-## Not verified
+## Failure handling
+| Failure | Behaviour |
+|---|---|
+| a task raises or is killed by SIGTERM (timeout, `scancel`) | its file says `failed` with an `error`; the array job is not all-zero, so `afterok` cancels collect (`kill-on-invalid-dep`) |
+| a task is killed by SIGKILL (for example out of memory) | its file stays `running`; Slurm marks the job failed, so collect is cancelled |
+| collect is cancelled because a task failed | `summarize` never runs, so the manifest entry for `fanout` stays `pending`; the per-task files show which tasks failed |
+| collect runs but a task file is missing or not `done` | `summarize` marks `fanout` `failed`, lists the ids in `not_done`, and the collect job exits non-zero |
+| one task needs a re-run | resubmit `work.sbatch` for that id (`--array=<id>`) with `RUN_DIR` exported; it overwrites its own files; then submit collect again |
+| duplicate submit | `RunDir.create` refuses an existing run id; tasks themselves do not refuse to overwrite their outputs |
 
-The design is correct on any filesystem with atomic `rename`, but it has only been tested
-locally. `tests/test_slurm_chain_integration.py::test_job_array_fan_out` exercises it on the
-testbed and still needs to be run there.
+**Open: failure visibility.** Because collect uses `afterok`, a failed task leaves the
+manifest saying `pending`, not `failed`. Options: submit collect with `afterany` so it always
+runs and `summarize` reports the failure in the manifest (collect then must tolerate a
+partial array), or keep `afterok` and add a small tool that summarizes a run directory on
+demand. There is also no helper script yet for the single-task re-run in the table.
+
+## Testing
+- Unit (CI, simulator only): parallel tasks lose no updates and leave the manifest unchanged;
+  a failing or SIGTERMed task is recorded in its own file; `summarize` for success and for
+  failed, running and missing tasks (`tests/test_library.py`); the example run locally task
+  by task plus collect; collect failing when a task is missing; `submit.sh` against a fake
+  `sbatch` (`tests/test_example_array_fan_out.py`).
+- Integration (`@pytest.mark.integration`, testbed only): `test_job_array_fan_out` submits the
+  real array, waits for collect, and checks the manifest and `result.json`. It has been
+  written but **not yet run on the testbed**, so the per-task approach is verified locally
+  only.
+- **Open:** an integration test of a failing array task (collect cancelled, per-task files
+  correct).
+
+## Out of scope
+Locking the manifest, an attempt counter for requeued tasks, dynamic task generation, task
+dependencies inside the array, Pattern 3 and the mitigation wrapper, and anything needing a
+Runtime session.
