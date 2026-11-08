@@ -47,11 +47,13 @@ ruff check .
 pytest
 ```
 
-CI runs both on every pull request and on pushes to `main`, across Python 3.10 and 3.12 and
+CI runs both on every pull request and on pushes to `main`, across Python 3.10, 3.12 and 3.13 and
 Qiskit 2.0.x and the latest 2.x. Integration tests (`-m integration`) need the Slurm testbed
 and are not run in CI.
 
-Requires Python 3.10+ and Qiskit 2.x.
+Requires Python 3.10+ and Qiskit 2.x. The Aer simulator is an optional extra
+(`pip install -e ".[sim]"`; the `dev` extra includes it). The examples that exist today use
+Qiskit's built-in `StatevectorSampler` and do not need it.
 
 ## Contributing
 
