@@ -74,9 +74,20 @@ with run.stage("stage_a"):      # running -> done; failed on exception or SIGTER
 `scancel`, which Python otherwise handles by exiting without running cleanup) it marks
 `failed` with an `error` string, re-raises, and exits non-zero so `afterok` blocks the next
 stage. The previous SIGTERM handler is restored afterwards. SIGKILL cannot be caught.
-`mark(stage, status, **info)` is the lower-level call and takes `pending|running|done|failed`. Stages run one after
-another under `afterok`, so the manifest is rewritten whole without locking; do not mark
-the same stage from parallel tasks.
+`mark(stage, status, **info)` is the lower-level call and takes `pending|running|done|failed`.
+It rewrites the whole manifest without locking, so it needs a single writer at a time.
+
+**Job arrays.** Parallel array tasks must not call `mark`. Use
+`with run.stage("fanout", task=os.environ["SLURM_ARRAY_TASK_ID"]):` (or `mark_task`), which
+writes only `tasks/<stage>/<task>.json`: one writer per file, atomic rename, no lock, so it
+is safe on the shared mount. Then, in the stage that runs `afterok` on the array, call
+`run.summarize("fanout", expected=N)` (`N` tasks `0..N-1`, or an iterable of ids). It is the
+only manifest writer; it records `tasks={total, done, failed, running, missing}` and marks the
+stage `done`, or marks it `failed` with the offending ids in `not_done` and raises so the job
+exits non-zero. A task with no file counts as missing. `run.tasks(stage)` returns the raw
+per-task entries. A requeued task overwrites its own file. Expect hundreds to low thousands
+of small files per stage. See `examples/array_fan_out/` and
+[pattern-02-design.md](pattern-02-design.md).
 
 **`checkpoint`** — `atomic_write_json` writes a temp file in the same directory and
 renames it over the target, so a reader (or a job killed mid-write) never sees partial

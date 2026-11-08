@@ -1,6 +1,12 @@
 # Pattern 2 design proposal: status tracking for job arrays
 
-Status: **proposal for maintainer review. Nothing here is implemented.**
+Status: **Option A accepted and implemented** (`RunDir.stage(name, task=)`, `mark_task`,
+`tasks`, `summarize`; example in `examples/array_fan_out/`). The rest of this document is
+the original proposal, kept for the reasoning.
+
+Decisions on the open questions: aggregate on demand in the collect stage (the manifest is
+not live during the array); the manifest records counts plus the ids of tasks that are not
+done, with full errors left in the per-task files; no attempt counter for now.
 
 ## Problem
 

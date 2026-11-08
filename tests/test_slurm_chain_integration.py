@@ -105,3 +105,22 @@ def test_failed_first_stage_cancels_second(root):
     assert not run.result_path.exists()
     stages = run.manifest()["stages"]
     assert stages["sample"]["status"] == "failed" and stages["postprocess"]["status"] == "pending"
+
+
+def test_job_array_fan_out(root):
+    """Array tasks write per-task status; collect folds it into the manifest."""
+    fan = SRC.parent / "examples" / "array_fan_out"
+    since = (datetime.now().astimezone() - timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%S")
+    out = subprocess.run(
+        ["bash", str(fan / "submit.sh"), str(root), "6", "--shots", "16"],
+        capture_output=True, text=True, check=True,
+        env={**os.environ, "PYTHONPATH": str(SRC)},
+    ).stdout
+    run = RunDir(re.search(r"^run dir: (.+)$", out, re.MULTILINE).group(1))
+    collect = re.search(r"^collect job: (\d+)$", out, re.MULTILINE).group(1)
+    rows = _wait([collect], since)
+    assert rows[collect][1] == "COMPLETED", rows
+    stages = run.manifest()["stages"]
+    assert stages["fanout"]["status"] == "done" and stages["fanout"]["tasks"]["done"] == 6
+    assert len(run.tasks("fanout")) == 6
+    assert read_json(run.result_path)["tasks"] == 6

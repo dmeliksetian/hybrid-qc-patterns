@@ -5,6 +5,7 @@
         samples.json      written by the sample stage
         provenance.json   one entry per stage
         result.json       written by the postprocess stage
+        tasks/<stage>/<task>.json   per-task status of a job-array stage (one writer each)
         logs/             Slurm output
 """
 
@@ -17,6 +18,11 @@ from .checkpoint import atomic_write_json, read_json
 
 SCHEMA_VERSION = 1
 STATUSES = ("pending", "running", "done", "failed")
+
+
+def _check_status(status):
+    if status not in STATUSES:
+        raise ValueError(f"unknown status {status!r}")
 
 
 def _now():
@@ -110,9 +116,12 @@ class RunDir:
         Statuses: pending, running, done, failed. A stage should mark itself ``running``
         first, ``done`` last, and ``failed`` (with ``error=...``) before re-raising, so the
         manifest tells you where a chain stopped.
+
+        This rewrites the whole manifest, so it must have a single writer at a time. Do not
+        call it from parallel job-array tasks: use :meth:`mark_task` (or ``stage(...,
+        task=...)``), which writes a per-task file, and :meth:`summarize` afterwards.
         """
-        if status not in STATUSES:
-            raise ValueError(f"unknown status {status!r}")
+        _check_status(status)
         manifest = self.manifest()
         entry = manifest["stages"].setdefault(stage, {})
         entry["status"] = status
@@ -120,8 +129,70 @@ class RunDir:
         entry.update(info)
         atomic_write_json(self.manifest_path, manifest)
 
+    # --- job-array tasks: one status file per task, never a shared writer ---------------
+
+    def task_path(self, stage, task):
+        """Path of the status file for one array task of ``stage``."""
+        return self.path / "tasks" / stage / f"{task}.json"
+
+    def mark_task(self, stage, task, status, **info):
+        """Set one array task's status in ``tasks/<stage>/<task>.json``.
+
+        Safe to call concurrently from different tasks: each task owns its file and the
+        write is an atomic rename, so no lock is needed. ``manifest.json`` is not touched.
+        A requeued task simply overwrites its own file.
+        """
+        _check_status(status)
+        entry = {"status": status, f"{status}_utc": _now(), **info}
+        atomic_write_json(self.task_path(stage, task), entry)
+
+    def tasks(self, stage):
+        """Return ``{task_id: entry}`` for the task files of ``stage`` (ids are strings)."""
+        directory = self.path / "tasks" / stage
+        if not directory.is_dir():
+            return {}
+        return {p.stem: read_json(p) for p in sorted(directory.glob("*.json"))}
+
+    def summarize(self, stage, expected, **info):
+        """Fold the per-task files of ``stage`` into one manifest entry.
+
+        Call this once, from the stage that runs after the array (for example under
+        ``--dependency=afterok:<array job>``), so the manifest has a single writer.
+        ``expected`` is the number of tasks (ids ``0..expected-1``) or an iterable of the
+        expected task ids (for ``--array=1-10`` or sparse ids). A task with no file counts
+        as missing, never as done, since a task cancelled while pending writes nothing.
+
+        Marks ``stage`` ``done`` with ``tasks={total, done, failed, running, missing}`` if
+        every expected task is done; otherwise marks it ``failed`` with the offending ids
+        in ``not_done`` and raises RuntimeError, so the calling job exits non-zero.
+        """
+        ids = [str(i) for i in (range(expected) if isinstance(expected, int) else expected)]
+        found = self.tasks(stage)
+        counts = {"total": len(ids), "done": 0, "failed": 0, "running": 0, "missing": 0}
+        not_done = []
+        for task_id in ids:
+            entry = found.get(task_id)
+            if entry is None:
+                counts["missing"] += 1
+            elif entry["status"] == "done":
+                counts["done"] += 1
+                continue
+            elif entry["status"] == "failed":
+                counts["failed"] += 1
+            else:  # pending or running: it did not finish
+                counts["running"] += 1
+            not_done.append(task_id)
+        if not_done:
+            self.mark(stage, "failed", tasks=counts, not_done=not_done, **info)
+            raise RuntimeError(
+                f"stage {stage!r}: {len(not_done)} of {len(ids)} tasks not done "
+                f"({counts}); ids: {not_done}"
+            )
+        self.mark(stage, "done", tasks=counts, **info)
+        return counts
+
     @contextmanager
-    def stage(self, name):
+    def stage(self, name, task=None):
         """Run a stage body, keeping its manifest status truthful.
 
         Marks ``running`` on entry and ``done`` on clean exit. On any exception, or on
@@ -132,30 +203,41 @@ class RunDir:
 
         The SIGTERM handler is installed only in the main thread (Python restricts signal
         handlers to it); elsewhere exceptions are still handled.
+
+        With ``task=<id>`` (a job-array task, typically ``$SLURM_ARRAY_TASK_ID``) the status
+        goes to that task's own file via :meth:`mark_task` and the manifest is not touched, so
+        parallel tasks never race. Fold the results with :meth:`summarize` afterwards.
         """
+        if task is None:
+            def mark(status, **info):
+                self.mark(name, status, **info)
+        else:
+            def mark(status, **info):
+                self.mark_task(name, task, status, **info)
+
         previous = None
         try:
             previous = signal.signal(signal.SIGTERM, _raise_terminated)
         except ValueError:  # not the main thread
             pass
         try:
-            self.mark(name, "running")
+            mark("running")
             try:
                 yield
             except StageTerminated as exc:
-                self.mark(name, "failed", error=f"terminated by signal {exc.signum} (SIGTERM)")
+                mark("failed", error=f"terminated by signal {exc.signum} (SIGTERM)")
                 raise
             except SystemExit as exc:
                 if exc.code in (None, 0):
-                    self.mark(name, "done")
+                    mark("done")
                 else:
-                    self.mark(name, "failed", error=f"SystemExit: {exc.code}")
+                    mark("failed", error=f"SystemExit: {exc.code}")
                 raise
             except BaseException as exc:
-                self.mark(name, "failed", error=f"{type(exc).__name__}: {exc}")
+                mark("failed", error=f"{type(exc).__name__}: {exc}")
                 raise
             else:
-                self.mark(name, "done")
+                mark("done")
         finally:
             if previous is not None:
                 signal.signal(signal.SIGTERM, previous)
