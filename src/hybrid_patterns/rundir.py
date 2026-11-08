@@ -131,9 +131,29 @@ class RunDir:
 
     # --- job-array tasks: one status file per task, never a shared writer ---------------
 
+    def _task_dir(self, stage):
+        if (
+            not isinstance(stage, str)
+            or stage in ("", ".", "..")
+            or any(c in stage for c in "/\\\0")
+        ):
+            raise ValueError(f"invalid stage name for task files: {stage!r}")
+        return self.path / "tasks" / stage
+
     def task_path(self, stage, task):
-        """Path of the status file for one array task of ``stage``."""
-        return self.path / "tasks" / stage / f"{task}.json"
+        """Path of the status file for one array task of ``stage``.
+
+        ``task`` must be a non-negative integer or a string of ASCII digits (job-array ids
+        are digits); it is normalized, so ``"007"`` and ``7`` are the same task. ``stage``
+        must be a plain name without path separators. Anything else raises ValueError, so
+        no caller can write outside ``tasks/<stage>/``.
+        """
+        if isinstance(task, bool) or not (
+            (isinstance(task, int) and task >= 0)
+            or (isinstance(task, str) and task.isascii() and task.isdigit())
+        ):
+            raise ValueError(f"task id must be a non-negative integer, got {task!r}")
+        return self._task_dir(stage) / f"{int(task)}.json"
 
     def mark_task(self, stage, task, status, **info):
         """Set one array task's status in ``tasks/<stage>/<task>.json``.
@@ -147,8 +167,12 @@ class RunDir:
         atomic_write_json(self.task_path(stage, task), entry)
 
     def tasks(self, stage):
-        """Return ``{task_id: entry}`` for the task files of ``stage`` (ids are strings)."""
-        directory = self.path / "tasks" / stage
+        """Return ``{task_id: entry}`` for the task files of ``stage`` (ids are strings).
+
+        Meant for live progress. It depends on a directory listing, which can lag on a shared
+        mount, so a finished task may be briefly absent. :meth:`summarize` does not use it.
+        """
+        directory = self._task_dir(stage)
         if not directory.is_dir():
             return {}
         return {p.stem: read_json(p) for p in sorted(directory.glob("*.json"))}
@@ -167,11 +191,14 @@ class RunDir:
         in ``not_done`` and raises RuntimeError, so the calling job exits non-zero.
         """
         ids = [str(i) for i in (range(expected) if isinstance(expected, int) else expected)]
-        found = self.tasks(stage)
         counts = {"total": len(ids), "done": 0, "failed": 0, "running": 0, "missing": 0}
         not_done = []
         for task_id in ids:
-            entry = found.get(task_id)
+            # Read each expected file directly: a directory listing can lag on a shared mount.
+            try:
+                entry = read_json(self.task_path(stage, task_id))
+            except FileNotFoundError:
+                entry = None
             if entry is None:
                 counts["missing"] += 1
             elif entry["status"] == "done":

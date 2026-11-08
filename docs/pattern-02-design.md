@@ -146,8 +146,10 @@ run.summarize("fanout", expected=64)   # in the collect stage
 - The manifest entry for the fan-out stage is updated only when `summarize` runs. Use
   `run.tasks(stage)` for live progress.
 - A task cancelled while pending writes no file, so it counts as `missing`, never as done.
-- A directory listing on a shared mount can lag, so `summarize` checks for each expected id
-  instead of trusting the number of files found.
+- A directory listing on a shared mount can lag, so `summarize` does not use one: it reads
+  each expected id's file directly and counts a missing file as `missing`. (`run.tasks` does
+  list the directory, so use it for live progress only. A direct lookup can still be briefly
+  stale on NFS-like mounts.)
 - No attempt counter: a requeued task overwrites its own file.
 
 ## Failure handling

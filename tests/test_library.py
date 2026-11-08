@@ -200,3 +200,39 @@ def test_summarize_accepts_explicit_ids(tmp_path):
     for i in (1, 5):
         run.mark_task("fan", i, "done")
     assert run.summarize("fan", expected=[1, 5])["done"] == 2
+
+
+def test_summarize_does_not_depend_on_directory_listing(tmp_path, monkeypatch):
+    run = RunDir.create(tmp_path, ["fan"], run_id="r9")
+    for i in range(3):
+        run.mark_task("fan", i, "done")
+    # Simulate a stale listing on a shared mount: the files exist but glob finds nothing.
+    monkeypatch.setattr("pathlib.Path.glob", lambda self, pattern: iter(()))
+    assert run.tasks("fan") == {}  # tasks() does depend on the listing
+    counts = run.summarize("fan", expected=3)
+    assert counts == {"total": 3, "done": 3, "failed": 0, "running": 0, "missing": 0}
+
+
+@pytest.mark.parametrize("task, name", [(0, "0"), (7, "7"), ("12", "12"), ("007", "7")])
+def test_task_path_accepts_job_array_ids(tmp_path, task, name):
+    run = RunDir.create(tmp_path, ["fan"], run_id="r10")
+    assert run.task_path("fan", task) == run.path / "tasks" / "fan" / f"{name}.json"
+
+
+@pytest.mark.parametrize("task", [-1, "-1", "../x", "", "1/2", "1.5", " 1", "²", None, True])
+def test_task_path_rejects_bad_task_ids(tmp_path, task):
+    run = RunDir.create(tmp_path, ["fan"], run_id="r11")
+    with pytest.raises(ValueError, match="task id"):
+        run.task_path("fan", task)
+    with pytest.raises(ValueError):
+        run.mark_task("fan", task, "done")
+
+
+@pytest.mark.parametrize("stage", ["a/b", "..", ".", "", "../x", "a\\b"])
+def test_task_path_rejects_bad_stage_names(tmp_path, stage):
+    run = RunDir.create(tmp_path, ["fan"], run_id="r12")
+    with pytest.raises(ValueError, match="stage"):
+        run.task_path(stage, 0)
+    with pytest.raises(ValueError):
+        run.tasks(stage)
+    assert not (tmp_path / "tasks").exists() and not (run.path / "tasks").exists()

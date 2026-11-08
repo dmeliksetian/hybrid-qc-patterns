@@ -16,4 +16,12 @@ files (no shared writer) from [docs/pattern-02-design.md](../../docs/pattern-02-
 examples/array_fan_out/submit.sh /shared/data/hybrid-runs 8 --shots 512
 ```
 
-Execution class: simulator only (local statevector sampler).
+Execution class: hardware-eligible in spirit (no session), but this example uses a local
+statevector sampler only. See [docs/execution-classes.md](../../docs/execution-classes.md).
+
+## Limits
+
+`collect.py` reads `out/0.json ... out/N-1.json`, so task ids must be `0..N-1`; sparse ids such
+as `--array=1-10` are not supported by the example (`RunDir.summarize` itself supports them).
+To adapt it, pass the id list to `summarize("fanout", expected=ids)` and read the matching
+`out/<id>.json` files instead of `range(N)`.

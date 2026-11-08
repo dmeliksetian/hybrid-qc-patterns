@@ -1,6 +1,7 @@
 #!/bin/bash
 # submit.sh ROOT [NUM_TASKS] [work.py args...] -- create a run directory under ROOT, submit
-# work.sbatch as a job array, then collect.sbatch to start only if every task succeeded.
+# work.sbatch as a job array, then collect.sbatch once the whole array has ended
+# (afterany): collect always runs and summarize decides whether every task succeeded.
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT=${1:?usage: submit.sh ROOT [NUM_TASKS] [work.py args...]}

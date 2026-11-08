@@ -34,15 +34,18 @@ def main(argv=None):
     args = p.parse_args(argv)
     if args.task is None:
         p.error("--task is required outside a Slurm job array")
+    if not (args.task.isascii() and args.task.isdigit()):
+        p.error(f"--task must be a non-negative integer, got {args.task!r}")
+    task = int(args.task)
 
     run = RunDir(args.run_dir)
-    with run.stage(STAGE, task=args.task):  # status goes to tasks/fanout/<task>.json
-        sampler = StatevectorSampler(default_shots=args.shots, seed=int(args.task))
+    with run.stage(STAGE, task=task):  # status goes to tasks/fanout/<task>.json
+        sampler = StatevectorSampler(default_shots=args.shots, seed=task)
         result = sampler.run([ghz(args.num_qubits)]).result()[0]
         atomic_write_json(
-            run.path / "out" / f"{args.task}.json",
+            run.path / "out" / f"{task}.json",
             {
-                "task": args.task,
+                "task": task,
                 "num_qubits": args.num_qubits,
                 "shots": args.shots,
                 "counts": result.data.meas.get_counts(),

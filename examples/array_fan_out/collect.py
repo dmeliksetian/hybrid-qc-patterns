@@ -3,6 +3,10 @@
 Runs after the array finishes, whatever its tasks did (afterany). ``summarize`` is the only
 manifest writer for the fanout stage; it marks the stage failed, raises, and this job exits
 non-zero, if any task is failed or missing.
+
+Limit: task ids must be ``0..N-1`` (``--num-tasks N``): the outputs are read as
+``out/0.json ... out/N-1.json``. For sparse ids such as ``--array=1-10``, pass the id list to
+``summarize`` and read the matching ``out/<id>.json`` files instead of ``range(N)``.
 """
 
 import argparse
