@@ -80,3 +80,11 @@ def test_submit_sh_cancels_array_when_collect_submit_fails(tmp_path, fake_slurm)
     assert proc.returncode != 0
     assert fake_slurm.log.read_text().splitlines()[-1] == "scancel 201"
     assert "collect job:" not in proc.stdout
+
+
+def test_work_rejects_bad_task_ids(tmp_path):
+    run = RunDir.create(tmp_path, ["fanout", "collect"])
+    for bad in ("-1", "../x", "", "abc", "1.5"):
+        assert _run("work.py", "--run-dir", run.path, f"--task={bad}").returncode == 2
+    assert not (run.path / "tasks").exists() and not (run.path / "out").exists()
+    assert not (tmp_path / "x.json").exists()

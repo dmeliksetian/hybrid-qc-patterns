@@ -71,13 +71,17 @@ mentor approval before coding.
 - [ ] Parallel-task test (many subprocesses) shows no lost provenance entries.
 - [ ] `docs/helpers.md` updated.
 
-## 7. Run the job-array integration test on the testbed (about 4 h)
+## 7. Run the job-array integration tests and the remaining SIGTERM checks on the testbed (about 5 h)
 
 **Scope.** Set up the testbed ([testing-on-the-testbed.md](testing-on-the-testbed.md)) and run
-`PYTHONPATH=src pytest -m integration`, including `test_job_array_fan_out`, which has not been
-run yet. Fix whatever breaks in the example or test.
+`PYTHONPATH=src pytest -m integration`, including `test_job_array_fan_out` and
+`test_job_array_failed_tasks_are_recorded`, which have not been run yet. Fix whatever breaks in
+the example or test. Also run the two SIGTERM checks still listed as unverified in
+[testing-on-the-testbed.md](testing-on-the-testbed.md): the time-limit path, and that a stage
+killed by a signal blocks an `afterok` dependent.
 **Acceptance.**
 - [ ] All integration tests pass on the testbed, or each failure is explained in an issue.
+- [ ] Both SIGTERM checks are run and their results recorded in that file.
 - [ ] `docs/testing-on-the-testbed.md` status note updated with the date and the result.
 - [ ] No credentials in logs or commits.
 
