@@ -48,14 +48,17 @@ def root():
 
 def _submit(root, *sample_args):
     """Run submit.sh; return (RunDir, job ids, sacct start time just before submission)."""
-    since = (datetime.now() - timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%S")
+    since = (datetime.now().astimezone() - timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%S")
     out = subprocess.run(
         ["bash", str(EXAMPLE / "submit.sh"), str(root), *sample_args],
         capture_output=True, text=True, check=True,
         env={**os.environ, "PYTHONPATH": str(SRC)},
     ).stdout
     run = RunDir(re.search(r"^run dir: (.+)$", out, re.MULTILINE).group(1))
-    ids = [re.search(rf"^{k} job: (\d+)$", out, re.MULTILINE).group(1) for k in ("sample", "postprocess")]
+    ids = [
+        re.search(rf"^{k} job: (\d+)$", out, re.MULTILINE).group(1)
+        for k in ("sample", "postprocess")
+    ]
     return run, ids, since
 
 
@@ -89,8 +92,8 @@ def test_chain_runs_in_order(root):
     assert rows[a][1] == "COMPLETED" and rows[b][1] == "COMPLETED", rows
     assert read_json(run.result_path)["ghz_weight"] == 1.0
     assert {s["status"] for s in run.manifest()["stages"].values()} == {"done"}
-    fmt = "%Y-%m-%dT%H:%M:%S"
-    assert datetime.strptime(rows[b][2], fmt) >= datetime.strptime(rows[a][3], fmt)
+    # sacct prints naive local time for both fields, so they compare like with like.
+    assert datetime.fromisoformat(rows[b][2]) >= datetime.fromisoformat(rows[a][3])
 
 
 def test_failed_first_stage_cancels_second(root):
@@ -102,3 +105,22 @@ def test_failed_first_stage_cancels_second(root):
     assert not run.result_path.exists()
     stages = run.manifest()["stages"]
     assert stages["sample"]["status"] == "failed" and stages["postprocess"]["status"] == "pending"
+
+
+def test_job_array_fan_out(root):
+    """Array tasks write per-task status; collect folds it into the manifest."""
+    fan = SRC.parent / "examples" / "array_fan_out"
+    since = (datetime.now().astimezone() - timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%S")
+    out = subprocess.run(
+        ["bash", str(fan / "submit.sh"), str(root), "6", "--shots", "16"],
+        capture_output=True, text=True, check=True,
+        env={**os.environ, "PYTHONPATH": str(SRC)},
+    ).stdout
+    run = RunDir(re.search(r"^run dir: (.+)$", out, re.MULTILINE).group(1))
+    collect = re.search(r"^collect job: (\d+)$", out, re.MULTILINE).group(1)
+    rows = _wait([collect], since)
+    assert rows[collect][1] == "COMPLETED", rows
+    stages = run.manifest()["stages"]
+    assert stages["fanout"]["status"] == "done" and stages["fanout"]["tasks"]["done"] == 6
+    assert len(run.tasks("fanout")) == 6
+    assert read_json(run.result_path)["tasks"] == 6

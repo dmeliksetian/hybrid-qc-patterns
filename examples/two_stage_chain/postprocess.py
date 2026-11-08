@@ -23,14 +23,9 @@ def main(argv=None):
     args = p.parse_args(argv)
 
     run = RunDir(args.run_dir)
-    run.mark(STAGE, "running")
-    try:
+    with run.stage(STAGE):  # running -> done, or failed (also on SIGTERM); re-raises
         atomic_write_json(run.result_path, analyze(read_json(run.samples_path)))
         record_stage(run.provenance_path, STAGE)
-    except BaseException as exc:
-        run.mark(STAGE, "failed", error=f"{type(exc).__name__}: {exc}")
-        raise
-    run.mark(STAGE, "done")
 
 
 if __name__ == "__main__":

@@ -61,22 +61,33 @@ from hybrid_patterns.provenance import record_stage
 from hybrid_patterns.rundir import RunDir
 
 run = RunDir(args.run_dir)
-run.mark("stage_a", "running")
-try:
+with run.stage("stage_a"):      # running -> done; failed on exception or SIGTERM
     atomic_write_json(run.path / "a_output.json", {"x": 1})
     record_stage(run.provenance_path, "stage_a", seed=7)
-except BaseException as exc:
-    run.mark("stage_a", "failed", error=f"{type(exc).__name__}: {exc}")
-    raise                      # non-zero exit => afterok blocks stage b
-run.mark("stage_a", "done")
 ```
 
 ## Module notes
 
 **`rundir.RunDir`** — `create` refuses to reuse an existing id and makes `logs/` (Slurm does not create the `--output` directory; a missing one loses the log).
-`mark(stage, status, **info)` takes `pending|running|done|failed`. Stages run one after
-another under `afterok`, so the manifest is rewritten whole without locking; do not mark
-the same stage from parallel tasks.
+`stage(name)` is a context manager for the body of a stage: it marks `running` on entry and
+`done` on clean exit, and on any exception **or SIGTERM** (Slurm's signal for timeout and
+`scancel`, which Python otherwise handles by exiting without running cleanup) it marks
+`failed` with an `error` string, re-raises, and exits non-zero so `afterok` blocks the next
+stage. The previous SIGTERM handler is restored afterwards. SIGKILL cannot be caught.
+`mark(stage, status, **info)` is the lower-level call and takes `pending|running|done|failed`.
+It rewrites the whole manifest without locking, so it needs a single writer at a time.
+
+**Job arrays.** Parallel array tasks must not call `mark`. Use
+`with run.stage("fanout", task=os.environ["SLURM_ARRAY_TASK_ID"]):` (or `mark_task`), which
+writes only `tasks/<stage>/<task>.json`: one writer per file, atomic rename, no lock, so it
+is safe on the shared mount. Then, in the stage that runs `afterok` on the array, call
+`run.summarize("fanout", expected=N)` (`N` tasks `0..N-1`, or an iterable of ids). It is the
+only manifest writer; it records `tasks={total, done, failed, running, missing}` and marks the
+stage `done`, or marks it `failed` with the offending ids in `not_done` and raises so the job
+exits non-zero. A task with no file counts as missing. `run.tasks(stage)` returns the raw
+per-task entries. A requeued task overwrites its own file. Expect hundreds to low thousands
+of small files per stage. See `examples/array_fan_out/` and
+[pattern-02-design.md](pattern-02-design.md).
 
 **`checkpoint`** — `atomic_write_json` writes a temp file in the same directory and
 renames it over the target, so a reader (or a job killed mid-write) never sees partial

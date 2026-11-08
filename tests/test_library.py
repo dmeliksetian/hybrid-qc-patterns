@@ -1,4 +1,7 @@
 import json
+import signal
+import subprocess
+import sys
 
 import pytest
 
@@ -39,7 +42,9 @@ def test_retry_succeeds_after_transient_failures():
 
 def test_retry_gives_up_and_reraises_last():
     with pytest.raises(TimeoutError):
-        with_backoff(lambda: (_ for _ in ()).throw(TimeoutError()), attempts=2, sleep=lambda _: None)
+        with_backoff(
+            lambda: (_ for _ in ()).throw(TimeoutError()), attempts=2, sleep=lambda _: None
+        )
 
 
 def test_retry_does_not_retry_unlisted_errors():
@@ -91,3 +96,107 @@ def test_provenance_fields_and_no_secrets(tmp_path, monkeypatch):
     assert data["sample"]["env"]["SLURM_JOB_ID"] == "42"
     assert data["sample"]["packages"]["qiskit"]
     assert "SECRET" not in path.read_text()
+
+
+def test_stage_marks_done_and_failed(tmp_path):
+    run = RunDir.create(tmp_path, ["a", "b"], run_id="r2")
+    with run.stage("a"):
+        pass
+    with pytest.raises(RuntimeError):
+        with run.stage("b"):
+            raise RuntimeError("boom")
+    stages = run.manifest()["stages"]
+    assert stages["a"]["status"] == "done"
+    assert stages["b"]["status"] == "failed" and "boom" in stages["b"]["error"]
+
+
+def test_stage_marks_failed_on_sigterm(tmp_path):
+    run = RunDir.create(tmp_path, ["s"], run_id="r3")
+    code = (
+        "import sys, time\n"
+        "from hybrid_patterns.rundir import RunDir\n"
+        "with RunDir(sys.argv[1]).stage('s'):\n"
+        "    print('ready', flush=True)\n"
+        "    time.sleep(60)\n"
+    )
+    proc = subprocess.Popen(
+        [sys.executable, "-c", code, str(run.path)], stdout=subprocess.PIPE, text=True
+    )
+    assert proc.stdout.readline().strip() == "ready"
+    proc.send_signal(signal.SIGTERM)
+    assert proc.wait(timeout=30) == 128 + signal.SIGTERM
+    entry = run.manifest()["stages"]["s"]
+    assert entry["status"] == "failed" and "SIGTERM" in entry["error"]
+
+
+def _spawn_tasks(run, stage, ids, body):
+    code = (
+        "import sys\n"
+        "from hybrid_patterns.rundir import RunDir\n"
+        "run, task = RunDir(sys.argv[1]), sys.argv[2]\n"
+        f"with run.stage({stage!r}, task=task):\n"
+        f"    {body}\n"
+    )
+    procs = [
+        subprocess.Popen([sys.executable, "-c", code, str(run.path), str(i)]) for i in ids
+    ]
+    return [p.wait(timeout=60) for p in procs]
+
+
+def test_parallel_tasks_lose_no_updates(tmp_path):
+    run = RunDir.create(tmp_path, ["fan"], run_id="r4")
+    before = run.manifest_path.read_text()
+    assert _spawn_tasks(run, "fan", range(24), "pass") == [0] * 24
+    tasks = run.tasks("fan")
+    assert sorted(tasks, key=int) == [str(i) for i in range(24)]
+    assert {t["status"] for t in tasks.values()} == {"done"}
+    assert run.manifest_path.read_text() == before  # array tasks never touch the manifest
+
+
+def test_task_failure_and_sigterm_recorded_in_own_file(tmp_path):
+    run = RunDir.create(tmp_path, ["fan"], run_id="r5")
+    assert _spawn_tasks(run, "fan", [0], "raise RuntimeError('bad')") != [0]
+    assert run.tasks("fan")["0"]["status"] == "failed"
+    code = (
+        "import sys, time\n"
+        "from hybrid_patterns.rundir import RunDir\n"
+        "with RunDir(sys.argv[1]).stage('fan', task=1):\n"
+        "    print('ready', flush=True)\n"
+        "    time.sleep(60)\n"
+    )
+    proc = subprocess.Popen(
+        [sys.executable, "-c", code, str(run.path)], stdout=subprocess.PIPE, text=True
+    )
+    assert proc.stdout.readline().strip() == "ready"
+    proc.send_signal(signal.SIGTERM)
+    proc.wait(timeout=30)
+    assert "SIGTERM" in run.tasks("fan")["1"]["error"]
+
+
+def test_summarize_done(tmp_path):
+    run = RunDir.create(tmp_path, ["fan"], run_id="r6")
+    for i in range(3):
+        run.mark_task("fan", i, "done")
+    counts = run.summarize("fan", expected=3)
+    assert counts == {"total": 3, "done": 3, "failed": 0, "running": 0, "missing": 0}
+    entry = run.manifest()["stages"]["fan"]
+    assert entry["status"] == "done" and entry["tasks"] == counts
+
+
+def test_summarize_fails_on_failed_running_and_missing(tmp_path):
+    run = RunDir.create(tmp_path, ["fan"], run_id="r7")
+    run.mark_task("fan", 0, "done")
+    run.mark_task("fan", 1, "failed", error="x")
+    run.mark_task("fan", 2, "running")  # task 3 never wrote a file
+    with pytest.raises(RuntimeError, match="3 of 4"):
+        run.summarize("fan", expected=4)
+    entry = run.manifest()["stages"]["fan"]
+    assert entry["status"] == "failed" and entry["not_done"] == ["1", "2", "3"]
+    assert entry["tasks"] == {"total": 4, "done": 1, "failed": 1, "running": 1, "missing": 1}
+
+
+def test_summarize_accepts_explicit_ids(tmp_path):
+    run = RunDir.create(tmp_path, ["fan"], run_id="r8")
+    for i in (1, 5):
+        run.mark_task("fan", i, "done")
+    assert run.summarize("fan", expected=[1, 5])["done"] == 2

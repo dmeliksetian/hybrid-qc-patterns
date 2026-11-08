@@ -1,0 +1,56 @@
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from hybrid_patterns.checkpoint import read_json
+from hybrid_patterns.rundir import RunDir
+
+SRC = Path(__file__).resolve().parents[1] / "src"
+EXAMPLE = SRC.parent / "examples" / "array_fan_out"
+
+
+def _run(script, *args):
+    return subprocess.run([sys.executable, str(EXAMPLE / script), *map(str, args)], check=False)
+
+
+def test_local_fan_out_then_collect(tmp_path):
+    run = RunDir.create(tmp_path, ["fanout", "collect"])
+    for task in range(4):
+        assert _run("work.py", "--run-dir", run.path, "--task", task, "--shots", 32).returncode == 0
+    assert _run("collect.py", "--run-dir", run.path, "--num-tasks", 4).returncode == 0
+    stages = run.manifest()["stages"]
+    assert stages["fanout"]["status"] == "done" and stages["fanout"]["tasks"]["done"] == 4
+    assert stages["collect"]["status"] == "done"
+    result = read_json(run.result_path)
+    assert result["tasks"] == 4 and result["shots"] == 128 and result["ghz_weight"] == 1.0
+
+
+def test_collect_fails_when_a_task_is_missing(tmp_path):
+    run = RunDir.create(tmp_path, ["fanout", "collect"])
+    assert _run("work.py", "--run-dir", run.path, "--task", 0, "--shots", 8).returncode == 0
+    assert _run("collect.py", "--run-dir", run.path, "--num-tasks", 2).returncode != 0
+    stages = run.manifest()["stages"]
+    assert stages["fanout"]["status"] == "failed" and stages["fanout"]["not_done"] == ["1"]
+    assert stages["collect"]["status"] == "failed"
+    assert not run.result_path.exists()
+
+
+def test_submit_sh_submits_array_then_dependent_collect(tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "calls.log"
+    (bin_dir / "sbatch").write_text(
+        f'#!/bin/bash\necho "sbatch $*" >> {log}\n'
+        f'echo $((200 + $(grep -c ^sbatch {log})))\n'
+    )
+    (bin_dir / "sbatch").chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "PYTHONPATH": str(SRC)}
+    subprocess.run(
+        ["bash", str(EXAMPLE / "submit.sh"), str(tmp_path / "runs"), "6", "--shots", "8"],
+        check=True, capture_output=True, text=True, env=env,
+    )
+    first, second = log.read_text().splitlines()
+    assert "--array=0-5%4" in first and first.endswith("work.sbatch --shots 8")
+    assert "--dependency=afterok:201 --kill-on-invalid-dep=yes" in second
+    assert second.endswith("collect.sbatch")
