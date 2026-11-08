@@ -99,8 +99,8 @@ and `pytest` pass, tests cover the change, the docs match, and there are no secr
 
 ## 8. Credentials
 
-Simulator work needs none. If your task needs IBM credentials, read the "Credentials" section
-of this page first.
+Simulator work needs none. If your task needs IBM credentials, read the
+[Credentials](#credentials) section below first.
 
 ## 9. Credit
 
@@ -111,3 +111,22 @@ How mentees are credited in the blog post, the showcase and the Qiskit Ecosystem
 
 Read the [Code of Conduct](CODE_OF_CONDUCT.md). If something goes wrong, or you are unsure who
 to ask, contact `<<FILL: who to contact>>`.
+
+## Credentials
+
+**Simulator work needs no credentials.** Most tasks, and every unit test, run on a simulator.
+
+**What you need.** `<<FILL: do mentees use their own IBM account (Open Plan) or shared access? how
+is any key shared?>>`
+
+**Where to put a key.** Only in environment variables, or in the Slurm testbed's own
+configuration (see [`docs/testing-on-the-testbed.md`](docs/testing-on-the-testbed.md)). Never in
+the repository: not in code, not in a notebook, not in a config file you commit.
+
+[`.env.example`](.env.example) lists the variable names the project uses, with no values. If you
+want a local file, copy it to `.env` (git ignores `.env`), fill it in, and export the variables
+in your shell. Never put a real value in `.env.example`; a test fails if you do.
+
+**If you commit a key by mistake**, tell the mentor at once. The key must be revoked, because
+anyone with access to the repository history can read it. Deleting the commit is not enough.
+Do not paste keys in chat, issues, pull requests or logs either.
