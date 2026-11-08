@@ -12,7 +12,7 @@ license = { text = "Apache-2.0" }
 dependencies = ["qiskit>=2.0"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.5", "qiskit-aer"]
+dev = ["pytest>=8", "ruff>=0.16,<0.18", "qiskit-aer"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -23,3 +23,6 @@ addopts = "-m 'not integration'"
 
 [tool.ruff]
 line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "DTZ"]

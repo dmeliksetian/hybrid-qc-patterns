@@ -1,4 +1,7 @@
 import json
+import signal
+import subprocess
+import sys
 
 import pytest
 
@@ -39,7 +42,9 @@ def test_retry_succeeds_after_transient_failures():
 
 def test_retry_gives_up_and_reraises_last():
     with pytest.raises(TimeoutError):
-        with_backoff(lambda: (_ for _ in ()).throw(TimeoutError()), attempts=2, sleep=lambda _: None)
+        with_backoff(
+            lambda: (_ for _ in ()).throw(TimeoutError()), attempts=2, sleep=lambda _: None
+        )
 
 
 def test_retry_does_not_retry_unlisted_errors():
@@ -91,3 +96,34 @@ def test_provenance_fields_and_no_secrets(tmp_path, monkeypatch):
     assert data["sample"]["env"]["SLURM_JOB_ID"] == "42"
     assert data["sample"]["packages"]["qiskit"]
     assert "SECRET" not in path.read_text()
+
+
+def test_stage_marks_done_and_failed(tmp_path):
+    run = RunDir.create(tmp_path, ["a", "b"], run_id="r2")
+    with run.stage("a"):
+        pass
+    with pytest.raises(RuntimeError):
+        with run.stage("b"):
+            raise RuntimeError("boom")
+    stages = run.manifest()["stages"]
+    assert stages["a"]["status"] == "done"
+    assert stages["b"]["status"] == "failed" and "boom" in stages["b"]["error"]
+
+
+def test_stage_marks_failed_on_sigterm(tmp_path):
+    run = RunDir.create(tmp_path, ["s"], run_id="r3")
+    code = (
+        "import sys, time\n"
+        "from hybrid_patterns.rundir import RunDir\n"
+        "with RunDir(sys.argv[1]).stage('s'):\n"
+        "    print('ready', flush=True)\n"
+        "    time.sleep(60)\n"
+    )
+    proc = subprocess.Popen(
+        [sys.executable, "-c", code, str(run.path)], stdout=subprocess.PIPE, text=True
+    )
+    assert proc.stdout.readline().strip() == "ready"
+    proc.send_signal(signal.SIGTERM)
+    assert proc.wait(timeout=30) == 128 + signal.SIGTERM
+    entry = run.manifest()["stages"]["s"]
+    assert entry["status"] == "failed" and "SIGTERM" in entry["error"]

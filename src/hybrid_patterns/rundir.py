@@ -8,6 +8,8 @@
         logs/             Slurm output
 """
 
+import signal
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -19,6 +21,22 @@ STATUSES = ("pending", "running", "done", "failed")
 
 def _now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class StageTerminated(SystemExit):
+    """Raised inside a stage when Slurm sends SIGTERM (timeout or ``scancel``).
+
+    A ``SystemExit`` subclass with exit code ``128 + signum``, so the process exits
+    non-zero and ``afterok`` dependents do not start.
+    """
+
+    def __init__(self, signum):
+        super().__init__(128 + signum)
+        self.signum = signum
+
+
+def _raise_terminated(signum, frame):
+    raise StageTerminated(signum)
 
 
 class RunDir:
@@ -101,3 +119,43 @@ class RunDir:
         entry[f"{status}_utc"] = _now()
         entry.update(info)
         atomic_write_json(self.manifest_path, manifest)
+
+    @contextmanager
+    def stage(self, name):
+        """Run a stage body, keeping its manifest status truthful.
+
+        Marks ``running`` on entry and ``done`` on clean exit. On any exception, or on
+        SIGTERM (which Python otherwise handles by dying without running any cleanup), marks
+        ``failed`` with an ``error`` string and re-raises, so the process exits non-zero and
+        ``afterok`` blocks the next stage. The previous SIGTERM handler is restored on exit.
+        SIGKILL cannot be caught; a stage killed that way stays ``running``.
+
+        The SIGTERM handler is installed only in the main thread (Python restricts signal
+        handlers to it); elsewhere exceptions are still handled.
+        """
+        previous = None
+        try:
+            previous = signal.signal(signal.SIGTERM, _raise_terminated)
+        except ValueError:  # not the main thread
+            pass
+        try:
+            self.mark(name, "running")
+            try:
+                yield
+            except StageTerminated as exc:
+                self.mark(name, "failed", error=f"terminated by signal {exc.signum} (SIGTERM)")
+                raise
+            except SystemExit as exc:
+                if exc.code in (None, 0):
+                    self.mark(name, "done")
+                else:
+                    self.mark(name, "failed", error=f"SystemExit: {exc.code}")
+                raise
+            except BaseException as exc:
+                self.mark(name, "failed", error=f"{type(exc).__name__}: {exc}")
+                raise
+            else:
+                self.mark(name, "done")
+        finally:
+            if previous is not None:
+                signal.signal(signal.SIGTERM, previous)

@@ -40,8 +40,7 @@ def main(argv=None):
     if run.samples_path.exists() and not args.force:
         sys.exit(f"{run.samples_path} exists; pass --force to overwrite")
 
-    run.mark(STAGE, "running")
-    try:
+    with run.stage(STAGE):  # running -> done, or failed (also on SIGTERM); re-raises
         sampler = StatevectorSampler(default_shots=args.shots, seed=args.seed)
         pub_result = sampler.run([ghz(args.num_qubits)]).result()[0]
         counts = pub_result.data.meas.get_counts()
@@ -52,10 +51,6 @@ def main(argv=None):
         record_stage(
             run.provenance_path, STAGE, backend="statevector-sampler", seed=args.seed
         )
-    except BaseException as exc:
-        run.mark(STAGE, "failed", error=f"{type(exc).__name__}: {exc}")
-        raise  # non-zero exit => afterok keeps postprocess from starting
-    run.mark(STAGE, "done")
 
 
 if __name__ == "__main__":
