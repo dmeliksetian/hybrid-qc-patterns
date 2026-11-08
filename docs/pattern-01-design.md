@@ -42,7 +42,9 @@ Writes are atomic (temp file then rename), so a half-written file is never read 
 The run directory is passed to the jobs as an exported `RUN_DIR` environment variable, so the postprocess job knows where to look.
 
 ## Library surface (`hybrid_patterns`), only what this pattern needs
-- `provenance.collect(...)` / `write(path)`: versions, backend, job ids.
+- `provenance.collect(...)` / `provenance.record_stage(path, stage, **extra)`: versions,
+  backend, job ids. `collect` returns the record; `record_stage` calls it and stores the
+  result under the `stage` key of `provenance.json`, so each stage owns its own entry.
 - `checkpoint.atomic_write_json` / `read_json` (loop-state checkpointing is for pattern 3).
 - No Slurm helper: hand-written `.sbatch` files and a short `submit.sh` that chains them
   with `sbatch --parsable --dependency=afterok`.
@@ -58,7 +60,7 @@ only; nothing in the repo.
 ## Example workload (SQD-style)
 A 6-orbital Single-Impurity Anderson Model (12 qubits, FCI dimension 400), sampled with
 a stand-in circuit such as a seeded, particle-number-conserving XX+YY brickwork (not LUCJ), with
-optional 2q depolarizing noise on Aer so configuration recovery has work to do. The
+optional 2q depolarizing noise on Aer so configuration recovery has work to do.
 A good test of the Hamiltonian convention: the 8-orbital instance should reproduce the
 -13.42249 reference energy of the testbed SIAM example. SQD accuracy depends on how well
 the samples cover the space, so tests should assert the variational bound, not tight error.
