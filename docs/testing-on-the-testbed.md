@@ -59,6 +59,85 @@ PYTHONPATH=src pytest -m integration
 overrides that (verified: `14 deselected, 2 selected`). CI never runs them. The container
 user is `root`; Python is 3.12 in `/shared/pyenv`.
 
+## Checking that SIGTERM reaches a stage under sbatch
+
+`RunDir.stage(...)` marks a stage `failed` when it receives SIGTERM (Slurm sends it on
+`scancel` and on a time limit). The unit test signals a Python subprocess directly; this
+manual check confirms the signal also reaches Python when bash starts it under `sbatch`.
+
+On the login node, with `PYTHONPATH` pointing at your checkout's `src`. Use the real directory
+name, not a placeholder: a literal `<name>` in an `.sbatch` file is parsed by bash as a
+redirection and the job fails before Python starts.
+
+`stage.py`:
+
+```python
+import sys, time
+from hybrid_patterns.rundir import RunDir
+
+with RunDir(sys.argv[1]).stage("sample"):
+    print("started", flush=True)
+    time.sleep(300)
+```
+
+`stage.sbatch` (replace `NAME` with your checkout directory):
+
+```bash
+#!/bin/bash
+#SBATCH --job-name=sigterm-check
+#SBATCH --partition=normal
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+set -euo pipefail
+source /shared/pyenv/bin/activate
+export PYTHONPATH=/shared/data/NAME/src
+python -u stage.py "$RUN_DIR"
+```
+
+Run it from the directory holding both files, on the login node:
+
+```bash
+export PYTHONPATH=/shared/data/NAME/src
+RUN_DIR=$(python -c 'from hybrid_patterns.rundir import RunDir; print(RunDir.create("/shared/data/sigterm-check/runs", ["sample"]).path)')
+export RUN_DIR
+JOB=$(sbatch --parsable --output="$RUN_DIR/logs/%j.out" stage.sbatch)
+for i in $(seq 60); do   # wait for "started"; give up after 60 s or if the job ended
+  grep -q started "$RUN_DIR/logs/$JOB.out" 2>/dev/null && break
+  squeue -h -j $JOB | grep -q . || { echo "job ended before starting"; break; }
+  sleep 1
+done
+scancel $JOB; sleep 5
+sacct -S now-10minutes -j $JOB -X --format=JobID,State,ExitCode
+cat "$RUN_DIR/manifest.json"
+```
+
+Expected: `sample` is `failed` with `terminated by signal 15 (SIGTERM)`, and `sacct` shows
+`CANCELLED`.
+
+**Result (2026-11-08, Slurm 23.11.9, plain `python` in the `.sbatch` file, no `exec` and no
+trap): passed.** The manifest ended `failed` with `terminated by signal 15 (SIGTERM)` and
+`sacct` showed `CANCELLED+` with exit code `0:0` (what Slurm reports for a cancelled job).
+
+If the manifest still says `running` on another setup, use `exec python -u stage.py
+"$RUN_DIR"` in the `.sbatch` file so Python receives the signal directly, or forward it from
+bash:
+
+```bash
+python -u stage.py "$RUN_DIR" & PID=$!
+trap 'kill -TERM $PID' TERM
+wait $PID || true; wait $PID
+```
+
+### Still unverified
+
+- The time-limit path: add `#SBATCH --time=00:01:00`, do not cancel, and expect `TIMEOUT` in
+  `sacct` and the same `failed` manifest. Python must finish its write before `KillWait`
+  (`scontrol show config | grep KillWait`).
+- That a stage killed this way blocks an `afterok` dependent. A cancelled job reports exit code
+  `0:0`, so a dependent would be cancelled because the job was cancelled, not because of the
+  script's exit code. Check it with `submit.sh` and `scancel` on the first job.
+- Record the results here once someone has run them.
+
 ## Troubleshooting
 
 - **Never pass `sbatch --export=ALL,VAR=value`** (or any `--export`). On this testbed it
