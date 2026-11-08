@@ -14,8 +14,9 @@ statevector sampler only. See [docs/execution-classes.md](../../docs/execution-c
 
 ## Slurm mechanism
 A job array (`sbatch --array=0-N-1%K`, the `%K` capping concurrent tasks) followed by a collect
-job with `--dependency=afterok:<array job> --kill-on-invalid-dep=yes`, which starts only if
-every task exited 0. `submit.sh` creates the run directory, exports `RUN_DIR` and `NUM_TASKS`,
+job with `--dependency=afterany:<array job>`, which starts once every task has ended, whatever
+its exit code, so a failure is always recorded in the manifest and collect exits non-zero.
+`submit.sh` creates the run directory, exports `RUN_DIR` and `NUM_TASKS`,
 and chains both.
 
 Tasks never write `manifest.json`: each writes its own `tasks/<stage>/<task>.json` through
@@ -48,6 +49,8 @@ See `examples/array_fan_out/README.md`.
 - The manifest entry for the fan-out stage is updated only when `summarize` runs; use
   `run.tasks(stage)` to see live progress.
 - A task cancelled while pending writes no file and counts as `missing`.
+- Collect uses `afterany`, so it also runs after a failed or cancelled array; it then marks
+  `fanout` `failed` in the manifest and exits non-zero instead of leaving it `pending`.
 - A requeued task overwrites its own file; there is no attempt counter.
 
 ## Expected output
@@ -61,7 +64,7 @@ layout first).
 
 ## Testing
 Implemented: `tests/test_example_array_fan_out.py` and the array tests in `tests/test_library.py`.
-The testbed test `test_job_array_fan_out` in `tests/test_slurm_chain_integration.py` has been
-written but not yet run on the testbed.
+The testbed tests `test_job_array_fan_out` and `test_job_array_failed_tasks_are_recorded` in
+`tests/test_slurm_chain_integration.py` have been written but not yet run on the testbed.
 
-TODO for mentee: run that integration test on the testbed and report the result.
+TODO for mentee: run those integration tests on the testbed and report the result.

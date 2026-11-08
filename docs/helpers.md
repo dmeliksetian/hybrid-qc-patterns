@@ -80,7 +80,7 @@ It rewrites the whole manifest without locking, so it needs a single writer at a
 **Job arrays.** Parallel array tasks must not call `mark`. Use
 `with run.stage("fanout", task=os.environ["SLURM_ARRAY_TASK_ID"]):` (or `mark_task`), which
 writes only `tasks/<stage>/<task>.json`: one writer per file, atomic rename, no lock, so it
-is safe on the shared mount. Then, in the stage that runs `afterok` on the array, call
+is safe on the shared mount. Then, in the stage that runs `afterany` on the array (so it runs even if a task failed), call
 `run.summarize("fanout", expected=N)` (`N` tasks `0..N-1`, or an iterable of ids). It is the
 only manifest writer; it records `tasks={total, done, failed, running, missing}` and marks the
 stage `done`, or marks it `failed` with the offending ids in `not_done` and raises so the job

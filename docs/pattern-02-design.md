@@ -15,7 +15,7 @@ hardware-eligible (independent tasks need no Runtime session); see
 ## Workflow
 
 ```
- sbatch --array=0-N-1%K work.sbatch ──afterok──▶ sbatch collect.sbatch
+ sbatch --array=0-N-1%K work.sbatch ─afterany─▶ sbatch collect.sbatch
    (N independent tasks, K at a time)             (checks all N, merges results)
    each writes out/<task>.json                    writes result.json
 ```
@@ -23,10 +23,17 @@ hardware-eligible (independent tasks need no Runtime session); see
 1. **work** array: task `i` (`SLURM_ARRAY_TASK_ID`) reads its inputs, runs the quantum or
    simulator step, writes `out/<i>.json`, and records its own status in
    `tasks/fanout/<i>.json`.
-2. **collect** job: starts only if every array task exited 0
-   (`--dependency=afterok:<array job> --kill-on-invalid-dep=yes`). It first calls
-   `RunDir.summarize`, which verifies that all N task files say `done`, then merges
+2. **collect** job: starts once every array task has ended, whatever its exit code
+   (`--dependency=afterany:<array job>`). It first calls `RunDir.summarize`, which verifies
+   that all N task files say `done`. If any is not, it marks `fanout` `failed` in the
+   manifest and the job exits non-zero without writing `result.json`. Otherwise it merges
    `out/*.json` into `result.json`.
+
+`afterany`, not `afterok`, is deliberate: with `afterok` a failed task makes Slurm cancel
+collect, `summarize` never runs, and the manifest keeps saying `pending`. With `afterany`
+the failure is recorded in the run directory itself. `afterany` cannot become unsatisfiable,
+so `--kill-on-invalid-dep` is not used. Collect also runs after a manual `scancel` of the
+array, and then reports the cancelled tasks as not done.
 
 Tasks are independent: no task reads another task's output, and the only coupling is the run
 directory on a shared filesystem. `%K` caps how many tasks run at once.
@@ -146,18 +153,15 @@ run.summarize("fanout", expected=64)   # in the collect stage
 ## Failure handling
 | Failure | Behaviour |
 |---|---|
-| a task raises or is killed by SIGTERM (timeout, `scancel`) | its file says `failed` with an `error`; the array job is not all-zero, so `afterok` cancels collect (`kill-on-invalid-dep`) |
-| a task is killed by SIGKILL (for example out of memory) | its file stays `running`; Slurm marks the job failed, so collect is cancelled |
-| collect is cancelled because a task failed | `summarize` never runs, so the manifest entry for `fanout` stays `pending`; the per-task files show which tasks failed |
-| collect runs but a task file is missing or not `done` | `summarize` marks `fanout` `failed`, lists the ids in `not_done`, and the collect job exits non-zero |
+| a task raises or is killed by SIGTERM (timeout, `scancel`) | its file says `failed` with an `error`; collect still runs (`afterany`), `summarize` marks `fanout` `failed` with the id in `not_done`, and collect exits non-zero |
+| a task is killed by SIGKILL (for example out of memory) | its file stays `running`; collect runs and counts it as not done (`running` in the counts) |
+| a task is cancelled while pending | no file is written; collect counts it as `missing` |
+| every task is done | `summarize` marks `fanout` `done` with counts, and collect merges the outputs |
 | one task needs a re-run | resubmit `work.sbatch` for that id (`--array=<id>`) with `RUN_DIR` exported; it overwrites its own files; then submit collect again |
 | duplicate submit | `RunDir.create` refuses an existing run id; tasks themselves do not refuse to overwrite their outputs |
 
-**Open: failure visibility.** Because collect uses `afterok`, a failed task leaves the
-manifest saying `pending`, not `failed`. Options: submit collect with `afterany` so it always
-runs and `summarize` reports the failure in the manifest (collect then must tolerate a
-partial array), or keep `afterok` and add a small tool that summarizes a run directory on
-demand. There is also no helper script yet for the single-task re-run in the table.
+**Open:** there is no helper script yet for the single-task re-run in the table. Collect must
+be submitted again by hand with `NUM_TASKS` exported.
 
 ## Testing
 - Unit (CI, simulator only): parallel tasks lose no updates and leave the manifest unchanged;
@@ -166,11 +170,11 @@ demand. There is also no helper script yet for the single-task re-run in the tab
   by task plus collect; collect failing when a task is missing; `submit.sh` against a fake
   `sbatch` (`tests/test_example_array_fan_out.py`).
 - Integration (`@pytest.mark.integration`, testbed only): `test_job_array_fan_out` submits the
-  real array, waits for collect, and checks the manifest and `result.json`. It has been
-  written but **not yet run on the testbed**, so the per-task approach is verified locally
-  only.
-- **Open:** an integration test of a failing array task (collect cancelled, per-task files
-  correct).
+  real array, waits for collect, and checks the manifest and `result.json`.
+  `test_job_array_failed_tasks_are_recorded` makes every task fail and checks that collect
+  still runs, exits non-zero, and the manifest says `fanout` `failed`. Both have been written
+  but **not yet run on the testbed**, so the per-task approach and the `afterany` behavior are
+  verified locally only (against a fake `sbatch`).
 
 ## Out of scope
 Locking the manifest, an attempt counter for requeued tasks, dynamic task generation, task
