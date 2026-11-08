@@ -52,5 +52,20 @@ def test_submit_sh_submits_array_then_dependent_collect(tmp_path):
     )
     first, second = log.read_text().splitlines()
     assert "--array=0-5%4" in first and first.endswith("work.sbatch --shots 8")
-    assert "--dependency=afterok:201 --kill-on-invalid-dep=yes" in second
+    assert "--dependency=afterany:201" in second
+    assert "--kill-on-invalid-dep" not in second
     assert second.endswith("collect.sbatch")
+
+
+def test_collect_runs_after_failed_task_and_records_failure(tmp_path):
+    """With afterany, collect runs even though a task failed, and records it."""
+    run = RunDir.create(tmp_path, ["fanout", "collect"])
+    assert _run("work.py", "--run-dir", run.path, "--task", 0, "--shots", 8).returncode == 0
+    # 0 qubits makes the task fail
+    assert _run("work.py", "--run-dir", run.path, "--task", 1, "--num-qubits", 0).returncode != 0
+    assert _run("collect.py", "--run-dir", run.path, "--num-tasks", 2).returncode != 0
+    stages = run.manifest()["stages"]
+    assert stages["fanout"]["status"] == "failed" and stages["fanout"]["not_done"] == ["1"]
+    assert stages["fanout"]["tasks"]["failed"] == 1
+    assert run.tasks("fanout")["1"]["status"] == "failed"
+    assert not run.result_path.exists()

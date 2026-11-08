@@ -157,7 +157,7 @@ class RunDir:
         """Fold the per-task files of ``stage`` into one manifest entry.
 
         Call this once, from the stage that runs after the array (for example under
-        ``--dependency=afterok:<array job>``), so the manifest has a single writer.
+        ``--dependency=afterany:<array job>``), so the manifest has a single writer.
         ``expected`` is the number of tasks (ids ``0..expected-1``) or an iterable of the
         expected task ids (for ``--array=1-10`` or sparse ids). A task with no file counts
         as missing, never as done, since a task cancelled while pending writes nothing.

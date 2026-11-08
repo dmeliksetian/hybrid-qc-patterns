@@ -124,3 +124,22 @@ def test_job_array_fan_out(root):
     assert stages["fanout"]["status"] == "done" and stages["fanout"]["tasks"]["done"] == 6
     assert len(run.tasks("fanout")) == 6
     assert read_json(run.result_path)["tasks"] == 6
+
+
+def test_job_array_failed_tasks_are_recorded(root):
+    """afterany: collect still runs when tasks fail, records it, and exits non-zero."""
+    fan = SRC.parent / "examples" / "array_fan_out"
+    since = (datetime.now().astimezone() - timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%S")
+    out = subprocess.run(
+        ["bash", str(fan / "submit.sh"), str(root), "3", "--num-qubits", "0"],  # every task fails
+        capture_output=True, text=True, check=True,
+        env={**os.environ, "PYTHONPATH": str(SRC)},
+    ).stdout
+    run = RunDir(re.search(r"^run dir: (.+)$", out, re.MULTILINE).group(1))
+    collect = re.search(r"^collect job: (\d+)$", out, re.MULTILINE).group(1)
+    rows = _wait([collect], since)
+    assert rows[collect][1] == "FAILED", rows
+    entry = run.manifest()["stages"]["fanout"]
+    assert entry["status"] == "failed" and entry["not_done"] == ["0", "1", "2"]
+    assert {t["status"] for t in run.tasks("fanout").values()} == {"failed"}
+    assert not run.result_path.exists()

@@ -1,7 +1,8 @@
 """Collect stage: check every array task finished, then merge the counts.
 
-Runs after the array (afterok). ``summarize`` is the only manifest writer for the fanout
-stage; it raises, and this job exits non-zero, if any task is failed or missing.
+Runs after the array finishes, whatever its tasks did (afterany). ``summarize`` is the only
+manifest writer for the fanout stage; it marks the stage failed, raises, and this job exits
+non-zero, if any task is failed or missing.
 """
 
 import argparse

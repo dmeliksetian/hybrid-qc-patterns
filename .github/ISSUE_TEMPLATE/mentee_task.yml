@@ -1,0 +1,37 @@
+name: Mentee task
+description: A scoped task a mentee can claim (5 to 8 hours per week)
+labels: [mentee-task]
+body:
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: What to build or change, and which files it touches. What is out of scope.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Checklist a reviewer can verify. Include the tests that must pass.
+      placeholder: "- [ ] ..."
+    validations:
+      required: true
+  - type: input
+    id: estimate
+    attributes:
+      label: Estimate (hours)
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context and links
+      description: Design docs, related issues, examples to copy from.
+  - type: dropdown
+    id: testbed
+    attributes:
+      label: Needs the Slurm testbed?
+      options:
+        - "No (simulator and unit tests only)"
+        - "Yes (integration test)"

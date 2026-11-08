@@ -20,10 +20,12 @@ WORK=$(sbatch --parsable --partition="$PARTITION" \
     --output="$RUN_DIR/logs/%A_%a-work.out" \
     work.sbatch "${@:3}")
 
-# afterok on an array waits for every task and requires all to exit 0.
+# afterany on an array waits for every task to end, whatever its exit code, so collect always
+# runs and summarize records any failure in the manifest (collect then exits non-zero).
+# afterany cannot become unsatisfiable, so --kill-on-invalid-dep is not needed.
 COLLECT=$(sbatch --parsable --partition="$PARTITION" \
     --output="$RUN_DIR/logs/%j-collect.out" \
-    --dependency=afterok:"$WORK" --kill-on-invalid-dep=yes \
+    --dependency=afterany:"$WORK" \
     collect.sbatch) || { scancel "$WORK"; exit 1; }
 
 echo "run dir: $RUN_DIR"
