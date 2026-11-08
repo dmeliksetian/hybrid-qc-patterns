@@ -26,3 +26,13 @@ jobs:
         run: ruff check .
       - name: Unit tests (simulators only)
         run: pytest
+
+  # One stable check name for branch protection: require "ci-ok" instead of each matrix
+  # job, so adding a Python or Qiskit version does not change the required checks.
+  ci-ok:
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: All matrix jobs passed
+        run: test "${{ needs.test.result }}" = "success"
