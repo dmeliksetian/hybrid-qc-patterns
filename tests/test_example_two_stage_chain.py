@@ -61,8 +61,23 @@ def test_submit_sh_chains_with_dependency(tmp_path):
 
 
 def test_sbatch_files_have_headers():
+    # Only checks that the expected strings are present, not that the scripts run; the real
+    # check is the integration test on the testbed.
     for stage in ("sample", "postprocess"):
         text = (EXAMPLE / f"{stage}.sbatch").read_text()
         assert f"#SBATCH --job-name=tsc-{stage}" in text
         assert "set -euo pipefail" in text
         assert f"python -u {stage}.py" in text
+
+
+def test_submit_sh_cancels_sample_when_second_submit_fails(tmp_path, fake_slurm):
+    env = {**fake_slurm(101, fail_on=2), "PYTHONPATH": str(SRC)}
+    proc = subprocess.run(
+        ["bash", str(EXAMPLE / "submit.sh"), str(tmp_path / "runs")],
+        capture_output=True, text=True, env=env, check=False,
+    )
+    assert proc.returncode != 0
+    first, second, cancel = fake_slurm.log.read_text().splitlines()
+    assert first.startswith("sbatch") and second.startswith("sbatch")
+    assert cancel == "scancel 101"  # the already-submitted sample job is not left running
+    assert "postprocess job:" not in proc.stdout

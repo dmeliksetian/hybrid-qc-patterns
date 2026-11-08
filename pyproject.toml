@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]  # 77 added SPDX license expressions
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,11 +8,24 @@ version = "0.0.1"
 description = "Hybrid quantum-classical workflow patterns and helpers for Qiskit on Slurm"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Physics",
+]
 dependencies = ["qiskit>=2.0"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.16,<0.18", "qiskit-aer"]
+# Aer simulator, for patterns that default to the local simulator backend (HYBRID_BACKEND=aer).
+sim = ["qiskit-aer"]
+dev = ["pytest>=8", "ruff>=0.16,<0.18", "hybrid-qc-patterns[sim]"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

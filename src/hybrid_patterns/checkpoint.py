@@ -22,6 +22,11 @@ def atomic_write_json(path, obj):
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, path)
+        # Deliberately no fsync of the containing directory. The file's data is fsynced above
+        # and rename is atomic, so a reader never sees partial data. A directory fsync would
+        # only make the *rename* survive a power loss or host crash, and these files are
+        # re-creatable job outputs: a stage whose rename was lost is re-run. It would also add
+        # a round trip per write on the shared mount for no benefit to concurrent readers.
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise

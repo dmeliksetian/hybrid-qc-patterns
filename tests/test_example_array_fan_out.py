@@ -69,3 +69,14 @@ def test_collect_runs_after_failed_task_and_records_failure(tmp_path):
     assert stages["fanout"]["tasks"]["failed"] == 1
     assert run.tasks("fanout")["1"]["status"] == "failed"
     assert not run.result_path.exists()
+
+
+def test_submit_sh_cancels_array_when_collect_submit_fails(tmp_path, fake_slurm):
+    env = {**fake_slurm(201, fail_on=2), "PYTHONPATH": str(SRC)}
+    proc = subprocess.run(
+        ["bash", str(EXAMPLE / "submit.sh"), str(tmp_path / "runs"), "4"],
+        capture_output=True, text=True, env=env, check=False,
+    )
+    assert proc.returncode != 0
+    assert fake_slurm.log.read_text().splitlines()[-1] == "scancel 201"
+    assert "collect job:" not in proc.stdout
