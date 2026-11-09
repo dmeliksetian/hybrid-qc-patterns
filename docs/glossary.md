@@ -51,8 +51,8 @@ resume a long loop is planned for Pattern 3.
 that every task finished and merges their results. See [pattern-02-design.md](pattern-02-design.md).
 
 **Dice** — an optional external tool mentioned in the Pattern 1 design. The repo says it is
-user-built, not vendored, and not a dependency. `<<FILL: definition to confirm: what Dice
-computes and where to get it>>`
+user-built, not vendored, and not a dependency.
+`<<FILL: definition to confirm: what Dice computes and where to get it>>`
 
 **execution class** — whether an example is *hardware-eligible* or *simulator-only*. See
 [execution-classes.md](execution-classes.md).

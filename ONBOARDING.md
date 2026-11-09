@@ -1,8 +1,8 @@
 # Onboarding: your first day
 
 This page gets you from "invited" to "first test passing" in about an hour. You need some
-Qiskit; you do not need to know Slurm or HPC yet. Anything marked `<<FILL: ...>>` is waiting for
-the maintainer to fill in.
+Qiskit; you do not need to know Slurm or HPC yet. Text in double angle brackets that starts with FILL is waiting
+for the maintainer to fill in.
 
 ## 1. What this project is
 
@@ -131,8 +131,8 @@ to ask, contact `<<FILL: who to contact>>`.
 
 **Simulator work needs no credentials.** Most tasks, and every unit test, run on a simulator.
 
-**What you need.** `<<FILL: do mentees use their own IBM account (Open Plan) or shared access? how
-is any key shared?>>`
+**What you need.**
+`<<FILL: do mentees use their own IBM account (Open Plan) or shared access? how is any key shared?>>`
 
 **Where to put a key.** Only in environment variables, or in the Slurm testbed's own
 configuration (see [`docs/testing-on-the-testbed.md`](docs/testing-on-the-testbed.md)). Never in
