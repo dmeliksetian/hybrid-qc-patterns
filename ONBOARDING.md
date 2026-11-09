@@ -70,6 +70,16 @@ What you should see:
 
 If a command fails, paste the full error in `<<FILL: channel>>`.
 
+**Optional: run `ruff` automatically before each commit.** The `dev` extra includes
+[`pre-commit`](https://pre-commit.com/). To switch it on, run this once inside the repository:
+
+```bash
+pre-commit install
+```
+
+From then on, `git commit` runs `ruff check` first and stops if it finds a problem. Skip this if
+you prefer to run `ruff check .` by hand; CI checks it either way.
+
 ## 5. Platforms
 
 Use **Linux, macOS, or Windows with WSL2** (run all the commands above inside WSL2). Native

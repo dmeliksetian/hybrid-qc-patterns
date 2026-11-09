@@ -3,11 +3,19 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from hybrid_patterns.checkpoint import read_json
 from hybrid_patterns.rundir import RunDir
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 EXAMPLE = SRC.parent / "examples" / "array_fan_out"
+
+needs_posix = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="runs submit.sh with bash and a fake sbatch; on Windows use WSL2",
+)
+
 
 
 def _run(script, *args):
@@ -36,6 +44,7 @@ def test_collect_fails_when_a_task_is_missing(tmp_path):
     assert not run.result_path.exists()
 
 
+@needs_posix
 def test_submit_sh_submits_array_then_dependent_collect(tmp_path):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -71,6 +80,7 @@ def test_collect_runs_after_failed_task_and_records_failure(tmp_path):
     assert not run.result_path.exists()
 
 
+@needs_posix
 def test_submit_sh_cancels_array_when_collect_submit_fails(tmp_path, fake_slurm):
     env = {**fake_slurm(201, fail_on=2), "PYTHONPATH": str(SRC)}
     proc = subprocess.run(

@@ -3,11 +3,19 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from hybrid_patterns.checkpoint import read_json
 from hybrid_patterns.rundir import RunDir
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "two_stage_chain"
+
+needs_posix = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="runs submit.sh with bash and a fake sbatch; on Windows use WSL2",
+)
+
 
 
 def test_local_run_produces_result(tmp_path):
@@ -32,6 +40,7 @@ def test_sample_refuses_overwrite(tmp_path):
     assert subprocess.run([*cmd, "--force"], check=False).returncode == 0
 
 
+@needs_posix
 def test_submit_sh_chains_with_dependency(tmp_path):
     """Run submit.sh against a fake sbatch/scancel and check the real command lines."""
     bin_dir = tmp_path / "bin"
@@ -70,6 +79,7 @@ def test_sbatch_files_have_headers():
         assert f"python -u {stage}.py" in text
 
 
+@needs_posix
 def test_submit_sh_cancels_sample_when_second_submit_fails(tmp_path, fake_slurm):
     env = {**fake_slurm(101, fail_on=2), "PYTHONPATH": str(SRC)}
     proc = subprocess.run(

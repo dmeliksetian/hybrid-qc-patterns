@@ -25,7 +25,7 @@ dependencies = ["qiskit>=2.0"]
 [project.optional-dependencies]
 # Aer simulator, for patterns that default to the local simulator backend (HYBRID_BACKEND=aer).
 sim = ["qiskit-aer"]
-dev = ["pytest>=8", "ruff>=0.16,<0.18", "hybrid-qc-patterns[sim]"]
+dev = ["pytest>=8", "ruff>=0.16,<0.18", "pre-commit>=3", "hybrid-qc-patterns[sim]"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
