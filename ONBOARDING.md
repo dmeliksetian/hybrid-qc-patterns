@@ -88,6 +88,11 @@ Windows is not supported.
    [`docs/pattern-02-design.md`](docs/pattern-02-design.md): the designs behind the first two
    patterns, and the work still open.
 
+Keep these two open while you read:
+[`docs/architecture.md`](docs/architecture.md), a picture of how the pieces fit together, and
+[`docs/glossary.md`](docs/glossary.md), which defines the terms (QRMI, SQD, Open Plan, `afterok`
+and so on) and links to the official Slurm documentation.
+
 ## 7. Your first task
 
 Tasks are GitHub issues. The mentor assigns them; see the suggested order in

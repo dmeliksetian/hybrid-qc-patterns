@@ -7,7 +7,8 @@ plus a small helper library (`hybrid_patterns`) that handles the plumbing.
 > Status: early skeleton, started as a Qiskit Advocate Mentorship Program (QAMP 2026) project.
 
 **New here?** Start with [ONBOARDING.md](ONBOARDING.md): access, setup, and a reading order for
-your first day.
+your first day. See also the [glossary](docs/glossary.md) and the
+[architecture sketch](docs/architecture.md).
 
 ## Patterns
 
