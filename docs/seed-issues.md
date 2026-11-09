@@ -5,6 +5,64 @@ Mentees have about 5 to 8 hours per week, so each task is sized to fit in one to
 Estimates are rough. Read [CONTRIBUTING.md](../CONTRIBUTING.md) first; every task must pass
 `ruff check .` and `pytest`.
 
+## Dependencies and suggested split
+
+### Dependencies
+Taken from the issue texts below:
+
+```
+1  needs nothing
+2  needs nothing
+3  needs 1; it also needs 2, unless it tests with hand-made counts
+4  needs 2 and 3
+5  needs nothing
+6  needs a design note approved by the mentor before any code (the note itself can start at once)
+7  needs nothing, but needs access to the Slurm testbed
+8  needs nothing
+```
+
+Starting condition for each issue:
+
+| Issue | Can start | Starts when |
+|---|---|---|
+| 1 | day one | no condition |
+| 2 | day one | no condition |
+| 3 | after 1 | issue 1 is merged; issue 2 is merged too, or the test uses hand-made counts |
+| 4 | after 2 and 3 | issues 2 and 3 are merged |
+| 5 | day one | no condition |
+| 6 | day one (design note) | the note is written; the code waits for the mentor's approval |
+| 7 | day one | testbed access is ready |
+| 8 | day one | no condition |
+
+Issues that can start on day one, in parallel: **1, 2, 5, 6 (design note only), 7, 8**.
+
+### Suggested split for three mentees
+This is a suggestion only. The mentor decides after seeing the mentees' backgrounds. The hours
+below are the estimates from the issues; each mentee has about 5 to 8 hours a week, so the first
+two weeks hold roughly 10 to 16 hours.
+
+| Mentee | First | Then | Hours |
+|---|---|---|---|
+| A | issue 1 (Pattern 1 Hamiltonian and exact energy) | issue 3 (SQD post-processing) | about 14 |
+| B | issue 2 (stand-in sampling circuit) | issue 6 (per-task provenance: design note first) | about 11 |
+| C | issue 5 (Pattern 2 realistic workload) | issue 7 (testbed run) | about 11 |
+
+Why this keeps everyone unblocked: A, B and C start on issues with no dependencies. Issue 3 needs
+issue 1, which A has just finished, and can use hand-made counts if issue 2 is not merged yet. B
+moves to issue 6 after writing the design note and waiting for approval, so B is never idle. C
+needs testbed access (see below); if it is not ready, C starts with issue 5 and does issue 7
+later.
+
+Not placed in the first two weeks: issue 4 waits for issues 2 and 3, so it starts in week three
+with whoever is free. Issue 8 (Pattern 3 design note) has no dependencies and is a good
+filler for anyone who finishes early.
+
+### Which issues need the Slurm testbed
+- **Issue 7** needs the testbed: running the integration tests and the SIGTERM checks happens
+  there. Arrange access for whoever takes it early.
+- Issues 1 to 6 and 8 have no testbed step in their acceptance criteria; unit tests and local runs
+  are enough.
+
 ## 1. Pattern 1: SIAM Hamiltonian and exact reference (about 6 h)
 
 **Scope.** In a new module under `patterns/01-sample-then-postprocess/`, build the
