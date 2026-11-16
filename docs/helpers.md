@@ -102,7 +102,7 @@ key of `provenance.json` and leaves the others alone.
 re-raises the last error. Wrap QPU job *submission* only. Never wrap result retrieval or
 anything that may already have reached the QPU, or you can pay for the same work twice.
 
-## Testbed notes (slurm-qiskit-cluster v0.3.0)
+## Testbed notes (slurm-qiskit-cluster v0.3.1)
 
 - Shared path: `/shared` (bind mount of the host `shared/` dir, on every node including
   login). Put run directories under `/shared/data/...`. `/data` is a different volume.
