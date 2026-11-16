@@ -86,7 +86,7 @@ the samples cover the space, so tests should assert the variational bound, not t
    Apache-2.0, `requires-python >=3.10` with 3.13 classified, so Python 3.13 works and no
    fallback to 3.12 was needed. Nothing is claimed here about Dice's license.)
 2. Two jobs (sample, postprocess).
-3. Shared path: `cluster/docker-compose.yml.template` in slurm-qiskit-cluster v0.3.0
+3. Shared path: `cluster/docker-compose.yml.template` in slurm-qiskit-cluster v0.3.1
    defines a `shared` volume, a bind mount of the host `../shared` directory, mounted at
    **`/shared`** in slurmctld, c1, c2, q1, g1, qg1 and login. The testbed's quantum
    Python packages live in `/shared/pyenv`, and its host `shared/data/` is available as

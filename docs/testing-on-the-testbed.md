@@ -1,15 +1,15 @@
 # Testing on the testbed
 
 Integration tests (`@pytest.mark.integration`) run on
-[slurm-qiskit-cluster](https://github.com/dmeliksetian/slurm-qiskit-cluster) **v0.3.0**.
+[slurm-qiskit-cluster](https://github.com/dmeliksetian/slurm-qiskit-cluster) **v0.3.1**.
 This page only lists what matters for this repo; the cluster's own docs cover the rest:
 
-- [InstallationGuide.md](https://github.com/dmeliksetian/slurm-qiskit-cluster/blob/v0.3.0/InstallationGuide.md):
+- [InstallationGuide.md](https://github.com/dmeliksetian/slurm-qiskit-cluster/blob/v0.3.1/InstallationGuide.md):
   install, start (`./setup/04-start-cluster.sh`), verify (`./setup/05-verify.sh`), updating
   packages, troubleshooting
-- [CHEATSHEET.md](https://github.com/dmeliksetian/slurm-qiskit-cluster/blob/v0.3.0/CHEATSHEET.md):
+- [CHEATSHEET.md](https://github.com/dmeliksetian/slurm-qiskit-cluster/blob/v0.3.1/CHEATSHEET.md):
   common tasks, updating credentials
-- [UPGRADING.md](https://github.com/dmeliksetian/slurm-qiskit-cluster/blob/v0.3.0/UPGRADING.md):
+- [UPGRADING.md](https://github.com/dmeliksetian/slurm-qiskit-cluster/blob/v0.3.1/UPGRADING.md):
   the QRMI rename (below)
 
 > Status: the steps below were run on v0.3.0 (2026-11-06) with `tests/test_slurm_chain_integration.py`,
