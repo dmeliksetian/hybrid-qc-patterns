@@ -10,6 +10,12 @@ from hybrid_patterns.checkpoint import atomic_write_json, read_json
 from hybrid_patterns.retry import with_backoff
 from hybrid_patterns.rundir import RunDir
 
+needs_posix = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="sends a real SIGTERM to a subprocess; Windows has no POSIX signals, use WSL2",
+)
+
+
 
 def test_atomic_write_roundtrip_and_no_temp_left(tmp_path):
     path = tmp_path / "sub" / "x.json"
@@ -110,6 +116,7 @@ def test_stage_marks_done_and_failed(tmp_path):
     assert stages["b"]["status"] == "failed" and "boom" in stages["b"]["error"]
 
 
+@needs_posix
 def test_stage_marks_failed_on_sigterm(tmp_path):
     run = RunDir.create(tmp_path, ["s"], run_id="r3")
     code = (
@@ -153,6 +160,7 @@ def test_parallel_tasks_lose_no_updates(tmp_path):
     assert run.manifest_path.read_text() == before  # array tasks never touch the manifest
 
 
+@needs_posix
 def test_task_failure_and_sigterm_recorded_in_own_file(tmp_path):
     run = RunDir.create(tmp_path, ["fan"], run_id="r5")
     assert _spawn_tasks(run, "fan", [0], "raise RuntimeError('bad')") != [0]

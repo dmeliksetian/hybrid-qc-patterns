@@ -6,6 +6,7 @@ __pycache__/
 dist/
 build/
 .env
+!.env.example
 *.ckpt
 .python-version
 runs/

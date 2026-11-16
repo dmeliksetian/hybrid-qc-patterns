@@ -1,0 +1,11 @@
+# Optional: run `ruff check` before every commit. Install once with `pre-commit install`.
+# This is a local hook, so it uses the ruff that `pip install -e ".[dev]"` installed (the
+# version range pinned in pyproject.toml) and needs no network.
+repos:
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff check
+        entry: ruff check
+        language: system
+        types: [python]

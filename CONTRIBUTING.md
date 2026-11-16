@@ -1,15 +1,31 @@
 # Contributing
 
-Thanks for helping! This project is mentored through QAMP 2026; contributions from
-mentees and the wider community are welcome.
+Thanks for helping! This project is mentored through QAMP 2026. Contributions currently come
+from the project's mentees and maintainers.
 
 ## Workflow
 
-1. Open or claim an issue before starting substantial work.
-2. Fork, create a branch, make your change.
-3. Run `ruff check .` and `pytest` locally.
-4. Open a pull request describing the change and how you tested it.
-5. Expect review within a few days; weekly project calls cover larger design questions.
+1. **Pick or claim an issue.** Comment "I'll take this" and wait for the mentor to assign it to
+   you. Do not start a task someone else holds.
+2. **Create a branch in this repository** from an up-to-date `main`, named
+   `<your-github-name>/<issue-number>-<short-topic>`, for example
+   `your-name/12-siam-hamiltonian`. Never commit to `main`; it is protected.
+3. **Commit in small steps**, each with a clear message that says what changed and why.
+4. **Run `ruff check .` and `pytest` locally** before you push. Both must pass.
+5. **Push your branch and tell the mentor it is ready.** Pull requests:
+   `<<FILL: can mentees open PRs, or does the maintainer open them?>>`
+   If you open a pull request, fill in the PR template checklist; opening a **draft** pull
+   request early is a good way to ask for feedback.
+6. **Review.** The maintainer reviews every change and merges it; mentees do not merge their
+   own work. `<<FILL: do mentees review each other's work first? yes/no, and how>>`
+7. **Expect a first response within** `<<FILL: response time>>`. Larger design questions are
+   discussed in the weekly call.
+
+## When you are stuck
+
+Ask early, in `<<FILL: channel>>`. Say what you were trying to do, what you tried, and paste the
+exact error text. A question asked after 30 minutes of being stuck is better than one asked
+after two days.
 
 ## Adding a pattern
 
@@ -19,6 +35,47 @@ README (problem, Slurm mechanism, tradeoffs, how to run, expected output). A pat
 - a runnable example that works on a simulator,
 - hand-written `.sbatch` scripts and a `submit.sh` that chains them (no generated scripts),
 - at least one unit test; integration tests on the testbed are marked `@pytest.mark.integration`. See `docs/testing-on-the-testbed.md`.
+
+## What belongs in the library and what in an example
+
+- **Library (`src/hybrid_patterns/`)**: a new function, or a change in the behavior of an
+  existing one, needs a short design note and the mentor's approval **before** you write the
+  code. Other patterns depend on the library, so changes there affect everyone.
+- **Examples and pattern READMEs**: you can propose these directly, with a pull request or a
+  draft pull request.
+
+## Code conventions
+
+- `ruff` is the only enforced style (`ruff check .`). Fix what it reports; do not argue with it.
+- Use type hints on new public functions.
+- Give every public function a one-line docstring, and a longer one when its behavior is not
+  obvious.
+- Tests live in `tests/`. They use simulators only, unless marked `@pytest.mark.integration`
+  (those need the Slurm testbed and are not run in CI).
+- Prefer small functions over clever ones.
+
+### How to write a test
+
+This is an existing test from `tests/test_library.py`. A test is a plain function whose name
+starts with `test_`; it uses `assert`, and `pytest.raises` for an expected error. `tmp_path` is
+a pytest fixture that gives you a fresh empty directory.
+
+```python
+import pytest
+
+from hybrid_patterns.checkpoint import atomic_write_json, read_json
+
+
+def test_atomic_write_failure_keeps_old_file(tmp_path):
+    path = tmp_path / "x.json"
+    atomic_write_json(path, {"a": 1})
+    with pytest.raises(TypeError):
+        atomic_write_json(path, {"a": object()})
+    assert read_json(path) == {"a": 1}
+    assert [p.name for p in tmp_path.iterdir()] == ["x.json"]
+```
+
+Run one test with `pytest tests/test_library.py -k atomic_write_failure`.
 
 ## Rules
 

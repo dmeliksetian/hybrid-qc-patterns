@@ -6,6 +6,10 @@ plus a small helper library (`hybrid_patterns`) that handles the plumbing.
 
 > Status: early skeleton, started as a Qiskit Advocate Mentorship Program (QAMP 2026) project.
 
+**New here?** Start with [ONBOARDING.md](ONBOARDING.md): access, setup, and a reading order for
+your first day. See also the [glossary](docs/glossary.md) and the
+[architecture sketch](docs/architecture.md).
+
 ## Patterns
 
 | # | Pattern | Slurm mechanism | Status |
@@ -48,7 +52,7 @@ pytest
 ```
 
 CI runs both on every pull request and on pushes to `main`, across Python 3.10, 3.12 and 3.13 and
-Qiskit 2.0.x and the latest 2.x. Integration tests (`-m integration`) need the Slurm testbed
+Qiskit 2.6.2 (the minimum) and the latest 2.x. Integration tests (`-m integration`) need the Slurm testbed
 and are not run in CI.
 
 Requires Python 3.10+ and Qiskit 2.x. The Aer simulator is an optional extra
