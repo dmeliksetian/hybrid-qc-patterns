@@ -18,7 +18,7 @@ from the project's mentees and maintainers.
 6. **Review.** The mentor is the only approver. Every change needs the mentor's approval before
    it can be merged into `main`, and pushing directly to `main` is not allowed. Mentees do not
    merge their own work.
-7. **Expect a first response within** `<<FILL: response time>>`. Larger design questions are
+7. **Expect a first response within** 2 working days. Larger design questions are
    discussed in the weekly call.
 
 ## When you are stuck
