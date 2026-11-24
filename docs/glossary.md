@@ -50,9 +50,15 @@ resume a long loop is planned for Pattern 3.
 **collect stage** — in Pattern 2, the job that runs after the whole job array has ended. It checks
 that every task finished and merges their results. See [pattern-02-design.md](pattern-02-design.md).
 
-**Dice** — an optional external tool mentioned in the Pattern 1 design. The repo says it is
-user-built, not vendored, and not a dependency.
-`<<FILL: definition to confirm: what Dice computes and where to get it>>`
+**Dice** — an external program for semistochastic heat-bath configuration interaction (SHCI)
+calculations. In SQD chemistry workflows, IBM's
+[`qiskit-addon-dice-solver`](https://qiskit.github.io/qiskit-addon-dice-solver) uses Dice to do
+the Davidson diagonalization step, which lets SQD scale past 30 orbitals. That package does not
+include a Dice executable; it provides a build script, so you build Dice yourself. Its supported
+platforms are x86_64 Ubuntu 22.04 and 24.04. See also
+[Dice's own documentation](https://sanshar.github.io/Dice/overview.html). In this repo, Dice is
+optional and user-built: it is not vendored and not a dependency
+([pattern-01-design.md](pattern-01-design.md)).
 
 **execution class** — whether an example is *hardware-eligible* or *simulator-only*. See
 [execution-classes.md](execution-classes.md).
