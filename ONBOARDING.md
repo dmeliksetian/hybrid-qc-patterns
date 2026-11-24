@@ -131,8 +131,15 @@ to ask, contact `<<FILL: who to contact>>`.
 
 **Simulator work needs no credentials.** Most tasks, and every unit test, run on a simulator.
 
-**What you need.**
-`<<FILL: do mentees use their own IBM account (Open Plan) or shared access? how is any key shared?>>`
+**What you need.** Nothing, for most tasks: they run on a simulator.
+
+Only a few tasks run on real IBM hardware through the Slurm testbed. For those, use your own
+free IBM Quantum Platform account (Open Plan). **The mentor does not share API keys, and you
+should never ask for or send one.** Create your key in your own account and keep it to
+yourself. The patterns avoid sessions, so the Open Plan is enough.
+
+Keep Open Plan usage limits in mind: use the simulator for development and keep hardware runs
+short and few.
 
 **Where to put a key.** Only in environment variables, or in the Slurm testbed's own
 configuration (see [`docs/testing-on-the-testbed.md`](docs/testing-on-the-testbed.md)). Never in
