@@ -125,7 +125,9 @@ the final showcase and the Qiskit Ecosystem listing.
 ## 10. Code of conduct, and if something goes wrong
 
 Read the [Code of Conduct](CODE_OF_CONDUCT.md). If something goes wrong, or you are unsure who
-to ask, contact `<<FILL: who to contact>>`.
+to ask, start with the mentor in the project channel. If it is about the mentor or the team,
+or it is private, post in #qamp-support on the QAMP Discord and tag @Admin, or use /report to
+ask for a private support ticket. Do not email or DM the admins.
 
 ## Credentials
 

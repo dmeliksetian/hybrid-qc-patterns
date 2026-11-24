@@ -4,7 +4,9 @@
 
 Please do not report a security problem in a public issue or pull request.
 
-Send it privately to `<<FILL: security contact>>`. Include:
+Send it privately to the mentor, Dikran Meliksetian
+([@dmeliksetian](https://github.com/dmeliksetian)), by opening a private security advisory on
+this repository, or by direct message. Include:
 
 - what the problem is and where it is (file, function, or document),
 - the steps to reproduce it,
