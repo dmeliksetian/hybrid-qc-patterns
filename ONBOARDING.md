@@ -21,17 +21,17 @@ Schedule:
 
 | Milestone | Date |
 |---|---|
-| Kickoff | `<<FILL: kickoff date>>` |
-| Checkpoint 1 | `<<FILL: checkpoint 1 date>>` |
-| Checkpoint 2 | `<<FILL: checkpoint 2 date>>` |
-| Final showcase | `<<FILL: final showcase date>>` |
+| Kickoff | 23 Nov 2026 |
+| Checkpoint 1 | 16 Dec 2026 (3-minute presentation by one mentee; the trial period ends here) |
+| Checkpoint 2 | 18 Jan 2027 (short written report, 500 to 1,000 words) |
+| Final showcase | End of February or beginning of March 2027 (date to be confirmed). The MVP deadline is 23 Feb 2027. |
 
 ## 2. People and channels
 
-- **Mentor:** `<<FILL: mentor name and GitHub handle>>`
-- **Chat channel:** `<<FILL: channel>>`
-- **Weekly call (45 minutes):** `<<FILL: day, time, timezone, meeting link>>`
-- **Program admins:** `<<FILL: names>>`
+- **Mentor:** Dikran Meliksetian (GitHub: [@dmeliksetian](https://github.com/dmeliksetian))
+- **Chat channel:** [the project channel on Discord](https://discord.com/channels/1275388429231984640/1571955824056733716)
+- **Weekly call (45 minutes):** `<<FILL: day, time, timezone, meeting link>>` (to be decided at the first call)
+- **Program admins:** Radha Pyari Sandhir (GitHub: [@quantum-kittens](https://github.com/quantum-kittens))
 
 ## 3. Get access
 
@@ -68,7 +68,7 @@ What you should see:
 - The last command prints `run dir: /tmp/hybrid-runs/<a timestamp>`. Open `result.json` in that
   folder: it should show `ghz_weight` near 1.0.
 
-If a command fails, paste the full error in `<<FILL: channel>>`.
+If a command fails, paste the full error in [the project channel on Discord](https://discord.com/channels/1275388429231984640/1571955824056733716).
 
 **Optional: run `ruff` automatically before each commit.** The `dev` extra includes
 [`pre-commit`](https://pre-commit.com/). To switch it on, run this once inside the repository:

@@ -23,7 +23,7 @@ from the project's mentees and maintainers.
 
 ## When you are stuck
 
-Ask early, in `<<FILL: channel>>`. Say what you were trying to do, what you tried, and paste the
+Ask early, in [the project channel on Discord](https://discord.com/channels/1275388429231984640/1571955824056733716). Say what you were trying to do, what you tried, and paste the
 exact error text. A question asked after 30 minutes of being stuck is better than one asked
 after two days.
 

@@ -8,6 +8,6 @@ By participating, you agree to uphold it.
 
 Report unacceptable behavior to the maintainers by opening a private security
 advisory on this repository, or by contacting the QAMP administrators
-(quantum-kittens, Astri-Cornish on GitHub) while the project is part of QAMP 2026.
+(quantum-kittens on GitHub) while the project is part of QAMP 2026.
 
 TODO(maintainer): add a dedicated contact address before the first public release.
