@@ -119,8 +119,8 @@ Simulator work needs none. If your task needs IBM credentials, read the
 
 ## 9. Credit
 
-How mentees are credited in the blog post, the showcase and the Qiskit Ecosystem listing:
-`<<FILL: credit policy>>`
+Everyone on the project, the mentor and all mentees, is listed as an author in the blog post,
+the final showcase and the Qiskit Ecosystem listing.
 
 ## 10. Code of conduct, and if something goes wrong
 
