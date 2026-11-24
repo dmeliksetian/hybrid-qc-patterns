@@ -21,17 +21,17 @@ Schedule:
 
 | Milestone | Date |
 |---|---|
-| Kickoff | `<<FILL: kickoff date>>` |
-| Checkpoint 1 | `<<FILL: checkpoint 1 date>>` |
-| Checkpoint 2 | `<<FILL: checkpoint 2 date>>` |
-| Final showcase | `<<FILL: final showcase date>>` |
+| Kickoff | 23 Nov 2026 |
+| Checkpoint 1 | 16 Dec 2026 (3-minute presentation by one mentee; the trial period ends here) |
+| Checkpoint 2 | 18 Jan 2027 (short written report, 500 to 1,000 words) |
+| Final showcase | End of February or beginning of March 2027 (date to be confirmed). The MVP deadline is 23 Feb 2027. |
 
 ## 2. People and channels
 
-- **Mentor:** `<<FILL: mentor name and GitHub handle>>`
-- **Chat channel:** `<<FILL: channel>>`
-- **Weekly call (45 minutes):** `<<FILL: day, time, timezone, meeting link>>`
-- **Program admins:** `<<FILL: names>>`
+- **Mentor:** Dikran Meliksetian (GitHub: [@dmeliksetian](https://github.com/dmeliksetian))
+- **Chat channel:** [the project channel on Discord](https://discord.com/channels/1275388429231984640/1571955824056733716)
+- **Weekly call (45 minutes):** `<<FILL: day, time, timezone, meeting link>>` (to be decided at the first call)
+- **Program admins:** Radha Pyari Sandhir (GitHub: [@quantum-kittens](https://github.com/quantum-kittens))
 
 ## 3. Get access
 
@@ -68,7 +68,7 @@ What you should see:
 - The last command prints `run dir: /tmp/hybrid-runs/<a timestamp>`. Open `result.json` in that
   folder: it should show `ghz_weight` near 1.0.
 
-If a command fails, paste the full error in `<<FILL: channel>>`.
+If a command fails, paste the full error in [the project channel on Discord](https://discord.com/channels/1275388429231984640/1571955824056733716).
 
 **Optional: run `ruff` automatically before each commit.** The `dev` extra includes
 [`pre-commit`](https://pre-commit.com/). To switch it on, run this once inside the repository:
@@ -119,20 +119,29 @@ Simulator work needs none. If your task needs IBM credentials, read the
 
 ## 9. Credit
 
-How mentees are credited in the blog post, the showcase and the Qiskit Ecosystem listing:
-`<<FILL: credit policy>>`
+Everyone on the project, the mentor and all mentees, is listed as an author in the blog post,
+the final showcase and the Qiskit Ecosystem listing.
 
 ## 10. Code of conduct, and if something goes wrong
 
 Read the [Code of Conduct](CODE_OF_CONDUCT.md). If something goes wrong, or you are unsure who
-to ask, contact `<<FILL: who to contact>>`.
+to ask, start with the mentor in the project channel. If it is about the mentor or the team,
+or it is private, post in #qamp-support on the QAMP Discord and tag @Admin, or use /report to
+ask for a private support ticket. Do not email or DM the admins.
 
 ## Credentials
 
 **Simulator work needs no credentials.** Most tasks, and every unit test, run on a simulator.
 
-**What you need.**
-`<<FILL: do mentees use their own IBM account (Open Plan) or shared access? how is any key shared?>>`
+**What you need.** Nothing, for most tasks: they run on a simulator.
+
+Only a few tasks run on real IBM hardware through the Slurm testbed. For those, use your own
+free IBM Quantum Platform account (Open Plan). **The mentor does not share API keys, and you
+should never ask for or send one.** Create your key in your own account and keep it to
+yourself. The patterns avoid sessions, so the Open Plan is enough.
+
+Keep Open Plan usage limits in mind: use the simulator for development and keep hardware runs
+short and few.
 
 **Where to put a key.** Only in environment variables, or in the Slurm testbed's own
 configuration (see [`docs/testing-on-the-testbed.md`](docs/testing-on-the-testbed.md)). Never in

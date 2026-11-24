@@ -12,18 +12,18 @@ from the project's mentees and maintainers.
    `your-name/12-siam-hamiltonian`. Never commit to `main`; it is protected.
 3. **Commit in small steps**, each with a clear message that says what changed and why.
 4. **Run `ruff check .` and `pytest` locally** before you push. Both must pass.
-5. **Push your branch and tell the mentor it is ready.** Pull requests:
-   `<<FILL: can mentees open PRs, or does the maintainer open them?>>`
-   If you open a pull request, fill in the PR template checklist; opening a **draft** pull
-   request early is a good way to ask for feedback.
-6. **Review.** The maintainer reviews every change and merges it; mentees do not merge their
-   own work. `<<FILL: do mentees review each other's work first? yes/no, and how>>`
-7. **Expect a first response within** `<<FILL: response time>>`. Larger design questions are
+5. **Push your branch and open a pull request** against `main`. Fill in the PR template
+   checklist. Opening a **draft** pull request early is a good way to ask for feedback. Tell the
+   mentor when it is ready for review.
+6. **Review.** The mentor is the only approver. Every change needs the mentor's approval before
+   it can be merged into `main`, and pushing directly to `main` is not allowed. Mentees do not
+   merge their own work.
+7. **Expect a first response within** 2 working days. Larger design questions are
    discussed in the weekly call.
 
 ## When you are stuck
 
-Ask early, in `<<FILL: channel>>`. Say what you were trying to do, what you tried, and paste the
+Ask early, in [the project channel on Discord](https://discord.com/channels/1275388429231984640/1571955824056733716). Say what you were trying to do, what you tried, and paste the
 exact error text. A question asked after 30 minutes of being stuck is better than one asked
 after two days.
 

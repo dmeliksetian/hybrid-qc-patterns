@@ -6,8 +6,9 @@ By participating, you agree to uphold it.
 
 ## Reporting
 
-Report unacceptable behavior to the maintainers by opening a private security
-advisory on this repository, or by contacting the QAMP administrators
-(quantum-kittens, Astri-Cornish on GitHub) while the project is part of QAMP 2026.
+Report unacceptable behavior to the mentor in the project channel or by direct message. If it
+involves the mentor, or you prefer not to go to them, post in #qamp-support on the QAMP Discord
+and tag @Admin, or use /report to ask for a private support ticket, while the project is part
+of QAMP 2026. Do not email or DM the admins.
 
 TODO(maintainer): add a dedicated contact address before the first public release.
