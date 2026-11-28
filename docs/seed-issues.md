@@ -5,6 +5,13 @@ Mentees have about 5 to 8 hours per week, so each task is sized to fit in one to
 Estimates are rough. Read [CONTRIBUTING.md](../CONTRIBUTING.md) first; every task must pass
 `ruff check .` and `pytest`.
 
+## Before publishing
+- Create the label `mentee-task` (the template applies it) and milestones for the checkpoints:
+  Checkpoint 1 (16 Dec 2026), Checkpoint 2 (18 Jan 2027), MVP (23 Feb 2027).
+- The numbers below are the numbers in this file. The repository already uses #1 to #10, so on
+  GitHub these issues get new numbers: write each prerequisite as a link to the real issue.
+- Testbed work uses slurm-qiskit-cluster **v0.3.1**.
+
 ## Dependencies and suggested split
 
 ### Dependencies
@@ -79,6 +86,8 @@ ground-state energy for it. No sampling yet.
 
 **Scope.** Implement the seeded, particle-number-conserving XX+YY brickwork circuit and a
 sampler that runs it on Aer, with optional two-qubit depolarizing noise, returning counts.
+Keep the sampling call behind one function, so a hardware sampler (`ExecutorSampler`, see
+[pattern-01-design.md](pattern-01-design.md)) can replace Aer later.
 **Acceptance.**
 - [ ] Same seed gives the same counts.
 - [ ] Noise off gives only bitstrings with the right particle number; noise on gives some
@@ -100,8 +109,9 @@ tasks 1 and 2 (or on hand-made counts for testing).
 **Scope.** Following `examples/two_stage_chain/`, add `sample.py`, `postprocess.py`,
 `.sbatch` files, `submit.sh` and `run_local.py` for the SQD workload, using
 `RunDir.stage`, `provenance.record_stage` and the existing run-directory contract. Add
-`HYBRID_BACKEND` selection (`aer` by default). Depends on tasks 2 and 3. Hand-written
-`.sbatch` files only.
+`HYBRID_BACKEND` selection (`aer` by default). On hardware the sample stage uses
+`ExecutorSampler` (`qrmi.primitives.ibm`) with `default_shots` set explicitly. Depends on tasks 2
+and 3. Hand-written `.sbatch` files only.
 **Acceptance.**
 - [ ] A local run produces `samples.json`, `result.json` and `provenance.json`.
 - [ ] `submit.sh` test against a fake `sbatch`, like the two-stage example.
@@ -136,7 +146,7 @@ mentor approval before coding.
 
 ## 7. Run the job-array integration tests and the remaining SIGTERM checks on the testbed (about 5 h)
 
-**Scope.** Set up the testbed ([testing-on-the-testbed.md](testing-on-the-testbed.md)) and run
+**Scope.** Set up the testbed (slurm-qiskit-cluster v0.3.1; [testing-on-the-testbed.md](testing-on-the-testbed.md)) and run
 `PYTHONPATH=src pytest -m integration`, including `test_job_array_fan_out` and
 `test_job_array_failed_tasks_are_recorded`, which have not been run yet. Fix whatever breaks in
 the example or test. Also run the two SIGTERM checks still listed as unverified in
