@@ -62,9 +62,20 @@ the chunk size) into the run directory; task `i` runs chunk `i`, and `NUM_TASKS`
 of chunks. The example workload is a parameter sweep (see "Example workload"). **Open:**
 confirm the rule with the mentor before implementing it.
 
-**Open: multi-PUB jobs through QRMI.** Check that the `ExecutorSampler` / `ExecutorEstimator`
-classes (`qrmi.primitives.ibm`, qrmi 0.27.0) accept several PUBs per job, and what a job
-costs, before building the hardware path on it.
+**Multi-PUB jobs through QRMI (checked in the qrmi 0.27.0 source, not run on hardware).**
+`ExecutorSampler.run(pubs)` and `ExecutorEstimator.run(pubs)` (`qrmi.primitives.ibm`) take an
+iterable of PUBs, build one program from all of them and submit it as one `executor` job
+(a single `task_start`), so a sweep can be one job. Constraints from qrmi's migration notes
+(`docs/migration/v0.27.0_ibm_executor.md`):
+- Sampler: all PUBs in one `run()` must use the same number of shots; use one `run()` per shot
+  count otherwise. The default is 4096 shots, so set `default_shots` explicitly.
+- Pre- and post-processing (twirling, mitigation, expectation values) run on the client, on
+  the task's CPU and memory.
+- The job timeout comes from the QRMI resource configuration
+  (`..._QRMI_IBM_QCS_TIMEOUT_SECONDS`), not from `max_execution_time`.
+- Resource types: `ibm-quantum-compute-service` and `ibm-quantum-system` only.
+**Open:** how many PUBs or how large a parameter array one job accepts, and what it costs in
+QPU time, are not documented there; measure on a small run first.
 
 **Open: waiting inside Slurm.** A task that blocks on a QPU queue holds its allocation, and the
 testbed's `quantum` partition has a 30-minute limit. A submit-then-poll design (tasks submit
