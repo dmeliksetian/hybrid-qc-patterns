@@ -12,7 +12,9 @@ This page only lists what matters for this repo; the cluster's own docs cover th
 - [UPGRADING.md](https://github.com/dmeliksetian/slurm-qiskit-cluster/blob/v0.3.1/UPGRADING.md):
   the QRMI rename (below)
 
-> Status: the steps below were run on v0.3.0 (2026-11-06) with `tests/test_slurm_chain_integration.py`,
+> Status: the steps below were run on v0.3.0 (2026-11-06) and have **not** been rerun on v0.3.1
+> (the cluster's v0.3.1 upgrade is in place and needs no configuration change). They used
+> `tests/test_slurm_chain_integration.py`,
 > which runs `examples/two_stage_chain/submit.sh` for real (simulator only, no QPU): 2 passed
 > in about 9 s. The QPU path has **not** been tested.
 

@@ -18,8 +18,8 @@ Runtime session, so it can run on Open Plan hardware in job or batch mode); see 
    writes samples/              reads samples/, writes result/
 ```
 
-1. **sample** job: build circuit, transpile, submit via `SamplerV2` in job mode (on the
-   testbed, via the QRMI-backed resource `ibm-quantum-compute-service`), write raw
+1. **sample** job: build circuit, transpile, submit via `ExecutorSampler` from `qrmi.primitives.ibm` (on the
+   testbed, via the QRMI-backed resource `ibm-quantum-compute-service`; `SamplerV2` is deprecated since qrmi 0.27.0 and its default shots differ, so set `default_shots` explicitly), write raw
    bitstring counts plus provenance to a run directory.
 2. **postprocess** job: starts only if sample succeeded
    (`--dependency=afterok:<id> --kill-on-invalid-dep=yes`), reads the run directory,
