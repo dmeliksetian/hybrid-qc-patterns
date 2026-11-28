@@ -30,7 +30,7 @@ Schedule:
 
 - **Mentor:** Dikran Meliksetian (GitHub: [@dmeliksetian](https://github.com/dmeliksetian))
 - **Chat channel:** [the project channel on Discord](https://discord.com/channels/1275388429231984640/1571955824056733716)
-- **Weekly call (45 minutes):** `<<FILL: day, time, timezone, meeting link>>` (to be decided at the first call)
+- **Weekly call (45 minutes):** Mondays at 7:00 am Eastern Time (ET). Meeting link: `<<FILL: meeting link>>`
 - **Program admins:** Radha Pyari Sandhir (GitHub: [@quantum-kittens](https://github.com/quantum-kittens))
 
 ## 3. Get access
