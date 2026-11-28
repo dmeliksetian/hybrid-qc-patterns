@@ -2,7 +2,7 @@
 
 Status: **proposed, nothing implemented.** Design: [docs/pattern-05-design.md](../../docs/pattern-05-design.md).
 Origin: the Proteasome Challenge 2026 (IBM Quantum and Cleveland Clinic Foundation, QDC26,
-Apache-2.0; author Thaddeus Pellegrini), adapted by the mentor to run on a local kernel. Link to
+Apache-2.0; author Thaddeus Pellegrini), adapted by the mentor to run on a local kernel (a derivative work; see the design note). Link to
 be added; attribution rules are in the design note.
 
 ## Problem

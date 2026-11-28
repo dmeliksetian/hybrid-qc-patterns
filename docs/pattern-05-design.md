@@ -22,11 +22,17 @@ quantum-assisted SQD per cluster by size, and partitioned-cumulant energy recons
 on IBM Quantum Serverless.
 
 The local notebook behind this pattern is an adaptation by the project mentor that runs on a
-local kernel instead of Serverless. It reimplements the challenge's steps rather than copying
-the notebook; the challenge's science code lives in a separate `proteasome_challenge` package.
+local kernel instead of Serverless, written using the challenge package. Treat it as a
+**derivative work** of the challenge: a check of 29 of the challenge's Python files found that
+the notebook's own functions are not copies, but two of its helpers follow the challenge's code
+step for step (the cluster mean-field object built from the cluster's own integrals, and the LUCJ
+circuit construction). The partitioned-cumulant energy code was not found in the files checked.
 The pattern is not tied to chemistry; the example workload is.
 
-Facts checked against the challenge folder (not the repository root, which was not visible):
+Facts checked against the challenge repository (`qdc-challenges-2026`):
+- The repository root `LICENSE` is Apache-2.0, matching the file headers.
+- The contest rules forbid sharing solutions during the conference (rule 6); it ended on 13
+  November 2026, and the rules then allow discussing approaches and solutions freely.
 - The ixazomib geometry in the local notebook (`molecule_ixazomib.xyz`) is the challenge's
   `serverless_bundle/configs/system_ixazomib.xyz` with a comment line added. Treat it as
   challenge data: keep the attribution.
@@ -44,7 +50,10 @@ Attribution rules for this repo:
 - If any code, text or data is copied or adapted, keep its license and copyright notice, mark the
   changes, and add a `NOTICE` entry (the geometry file already counts).
 - Cite Nusspickel and Booth, PRX 12, 011046 (2022) for the energy functional.
-- **Open:** confirm the repository-root `LICENSE` of the challenge and add its link here.
+- Because the notebook is a derivative, any example built from it carries the Apache-2.0 license
+  text, the IBM and Cleveland Clinic Foundation notice where their code or data is used, and a
+  statement of the changes (local kernel instead of Serverless).
+- **Open:** add the challenge repository link here.
 
 ## Workflow
 
