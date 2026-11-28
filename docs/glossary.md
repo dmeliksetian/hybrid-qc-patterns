@@ -45,7 +45,7 @@ independent jobs, submitted all at once. Open Plan users can use it. See
 
 **checkpoint** — saved state, written to disk, that lets a job be re-run or resumed. Here it means
 `checkpoint.atomic_write_json` and `read_json` ([helpers.md](helpers.md)). Using checkpoints to
-resume a long loop is planned for Pattern 3.
+resume a long loop is planned for Pattern 4.
 
 **collect stage** — in Pattern 2, the job that runs after the whole job array has ended. It checks
 that every task finished and merges their results. See [pattern-02-design.md](pattern-02-design.md).

@@ -16,8 +16,10 @@ your first day. See also the [glossary](docs/glossary.md) and the
 |---|---------|-----------------|--------|
 | 1 | Sample, then post-process (SQD/Dice-style) | dependency chain (`--dependency=afterok`) | MVP |
 | 2 | Batch fan-out | job arrays | MVP |
-| 3 | Variational loop | one allocation vs chained jobs with checkpoints | planned |
-| 4 | Error-mitigation wrapper | wraps patterns 1-3 | stretch |
+| 3 | Sample syndromes, decode at scale | job array over shot chunks | proposed |
+| 4 | Variational loop | one allocation vs chained jobs with checkpoints | planned |
+| 5 | Error-mitigation wrapper | wraps patterns 1-4 | stretch |
+| 6 | Decompose, route, reassemble | arrays plus one multi-circuit QPU job, retrieved later | proposed |
 
 **Sessions policy.** Open Plan users cannot submit Qiskit Runtime session jobs, but some
 algorithms need sessions. So every example is either *hardware-eligible* (no session; runs on a

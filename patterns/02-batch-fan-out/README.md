@@ -13,6 +13,12 @@ finished.
 statevector sampler only. See [docs/execution-classes.md](../../docs/execution-classes.md).
 
 ## Slurm mechanism
+Fan-out does not make quantum execution parallel: separately submitted jobs queue at the
+provider. On hardware, put many circuits or parameter sets into **one job** (a multi-PUB job or
+a parameter array), and use the Slurm array to split a large sweep into chunks, one job per
+task. The array pays off for simulator runs, for heavy classical work per point, and for
+isolating failures. See [docs/pattern-02-design.md](../../docs/pattern-02-design.md).
+
 A job array (`sbatch --array=0-N-1%K`, the `%K` capping concurrent tasks) followed by a collect
 job with `--dependency=afterany:<array job>`, which starts once every task has ended, whatever
 its exit code, so a failure is always recorded in the manifest and collect exits non-zero.
@@ -27,8 +33,9 @@ Rationale: [docs/pattern-02-design.md](../../docs/pattern-02-design.md).
 Implemented (generic example): each task samples a GHZ circuit with its task id as seed and
 writes `out/<task>.json`.
 
-TODO for mentee: a realistic per-task workload (for example a parameter sweep over circuits)
-and the choice of how tasks map to inputs.
+TODO for mentee: a realistic per-task workload. Proposed: a parameter sweep (for example a
+two-angle QAOA or VQE-style landscape) where task `i` runs chunk `i` of a `grid.json` as one
+multi-circuit job, on a simulator by default. Confirm the mapping with the mentor first.
 
 ## Classical step
 Implemented (generic example): `collect.py` merges the counts and computes the GHZ weight into

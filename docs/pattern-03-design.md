@@ -1,0 +1,104 @@
+# Design: Pattern 3, Sample syndromes, decode at scale
+
+Status: **proposed, nothing implemented.** Stretch candidate, suggested for a mentee interested
+in quantum error correction (QEC). Every item marked **Open** is undecided.
+
+## Goal
+Show the workflow "produce many QEC syndrome shots, decode them in parallel with a classical
+decoder, and merge the results into logical error rates". It combines Pattern 1 (sample, then
+post-process) with Pattern 2 (fan-out): the decode step is embarrassingly parallel, so a Slurm
+array splits the shots into chunks. It is **offline decoding only**: decoding that must keep
+pace with the hardware in real time is a latency problem that Slurm does not address, and the
+pattern makes no claim about it.
+
+## Execution class
+Simulator first. The syndrome source can be a simulator (no session, no QPU). A hardware source
+for a repetition code uses dynamic circuits with mid-circuit measurement; whether that runs in
+job mode on the Open Plan, and through qrmi's `ExecutorSampler`, is **not verified**. Until it is,
+the pattern is `simulator-only` for the sampling step and hardware is an optional extra. See
+[execution-classes.md](execution-classes.md).
+
+## Workflow
+
+```
+ generate ──afterok──▶ decode (array, one task per shot chunk) ──afterany──▶ collect
+ (syndromes, split                  each writes out/<i>.json                (checks all chunks,
+  into chunks)                                                               logical error rates)
+```
+
+1. **generate** (one job, or an array over code distances): produce syndrome shots for a code
+   (a repetition code to start) at one or more distances and noise levels, and write them in
+   chunks of a fixed number of shots to the run directory. The source is a simulator by default
+   (a stabilizer-circuit simulator is the natural candidate), or counts from a hardware run.
+2. **decode** (array): task `i` reads chunk `i`, runs the decoder, and writes the number of
+   shots decoded, the number of logical failures, and the decoder settings to `out/<i>.json`.
+   Tasks never write the manifest; each writes its own `tasks/decode/<i>.json`, as in Pattern 2.
+3. **collect**: runs after the array whatever its exit codes (`afterany`), calls
+   `RunDir.summarize` to check every chunk, then merges the counts per (distance, noise, decoder)
+   into logical error rates with their statistical uncertainty, and writes `result.json`.
+
+Chunking is the Pattern 2 mapping rule: task `i` takes chunk `i` of a `chunks.json` written by
+generate, and `NUM_TASKS` is the number of chunks.
+
+## What the example can show
+- Logical error rate against code distance, showing whether the error rate falls as the distance
+  grows (below threshold) or not.
+- A decoder comparison on identical syndromes, as separate decode arrays. As a stretch, hard
+  decoding against decoding that uses the analog "soft" measurement information, in the spirit of
+  Hanisch, Hetenyi and Wootton, *Soft information decoding with superconducting qubits*
+  (arXiv:2411.16228), which reports that soft decoding raised the threshold by about 25 percent on
+  IBM repetition-code experiments. The example should aim to reproduce the comparison in miniature,
+  not the paper's results.
+- Strong scaling of the decode step: the same shots decoded with 1, 2, 4 and 8 tasks, with the
+  timing recorded.
+
+## Run directory contract
+```
+<root>/<run_id>/
+  manifest.json              schema version, run_id, stage statuses (generate, decode, collect)
+  chunks.json                chunk id, distance, noise level, shots, seed, decoder
+  shots/<i>.npz              syndrome data for chunk i (format Open)
+  tasks/decode/<i>.json      per-task status, written only by task i
+  out/<i>.json               per-chunk counts and decoder settings
+  result.json                logical error rates with uncertainties
+  logs/
+```
+All writes are atomic. Each chunk's seed is recorded, so a re-run of one chunk is reproducible.
+
+## Library surface (`hybrid_patterns`)
+- Existing: `RunDir.create`, `RunDir.stage(name, task=i)`, `RunDir.summarize`,
+  `checkpoint.atomic_write_json`, `read_json`.
+- **Open: provenance.** Each chunk should record the decoder name and version, its settings, the
+  code and noise parameters and the seed. This needs the per-task provenance layout that
+  Pattern 2 also needs.
+- **Open: retries** are not needed for a simulator source; they matter only for a hardware source.
+
+## Backend selection
+`HYBRID_BACKEND`, a local simulator by default, credentials from the environment only (the same
+convention as Pattern 1).
+
+## Failure handling
+Same as Pattern 2: a failed or killed decode task is recorded in its own file, collect still runs
+(`afterany`), marks `decode` failed with the chunk ids that are not done, and exits non-zero; one
+chunk is re-run by resubmitting its task and then collect.
+
+## Testing
+- Unit (CI, simulator only): chunking is deterministic from the seed; decoding a tiny chunk gives
+  the expected failures; merging counts into rates and uncertainties; a missing chunk makes collect
+  fail; an unprotected qubit has a higher logical error rate than the code at low noise.
+- Integration (`@pytest.mark.integration`): the full chain on the testbed with a simulator source.
+  A hardware run is optional and never required to pass.
+
+## Open
+- **Decoder.** Which classical decoder (or decoders) to use, whether the library installs in CI,
+  and its license. Not decided, not checked.
+- **Syndrome source and format.** The simulator, the file format, and how large a chunk should be
+  (memory and file count).
+- **Hardware path.** Whether dynamic-circuit repetition codes run in job mode on the Open Plan and
+  through `ExecutorSampler`; the QPU budget (about 10 minutes per 28 days per account) limits any
+  hardware run to a small distance and few shots.
+- **Scope.** Repetition code only at first; whether a second code is worth adding.
+
+## Out of scope
+Real-time or low-latency decoding, full surface-code experiments, sessions, and claims about
+decoder speed or accuracy beyond what the example measures.

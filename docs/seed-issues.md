@@ -5,6 +5,13 @@ Mentees have about 5 to 8 hours per week, so each task is sized to fit in one to
 Estimates are rough. Read [CONTRIBUTING.md](../CONTRIBUTING.md) first; every task must pass
 `ruff check .` and `pytest`.
 
+## Before publishing
+- Create the label `mentee-task` (the template applies it) and milestones for the checkpoints:
+  Checkpoint 1 (16 Dec 2026), Checkpoint 2 (18 Jan 2027), MVP (23 Feb 2027).
+- The numbers below are the numbers in this file. The repository already uses #1 to #10, so on
+  GitHub these issues get new numbers: write each prerequisite as a link to the real issue.
+- Testbed work uses slurm-qiskit-cluster **v0.3.1**.
+
 ## Dependencies and suggested split
 
 ### Dependencies
@@ -54,7 +61,7 @@ needs testbed access (see below); if it is not ready, C starts with issue 5 and 
 later.
 
 Not placed in the first two weeks: issue 4 waits for issues 2 and 3, so it starts in week three
-with whoever is free. Issue 8 (Pattern 3 design note) has no dependencies and is a good
+with whoever is free. Issue 8 (Pattern 4 design note) has no dependencies and is a good
 filler for anyone who finishes early.
 
 ### Which issues need the Slurm testbed
@@ -79,6 +86,8 @@ ground-state energy for it. No sampling yet.
 
 **Scope.** Implement the seeded, particle-number-conserving XX+YY brickwork circuit and a
 sampler that runs it on Aer, with optional two-qubit depolarizing noise, returning counts.
+Keep the sampling call behind one function, so a hardware sampler (`ExecutorSampler`, see
+[pattern-01-design.md](pattern-01-design.md)) can replace Aer later.
 **Acceptance.**
 - [ ] Same seed gives the same counts.
 - [ ] Noise off gives only bitstrings with the right particle number; noise on gives some
@@ -100,8 +109,9 @@ tasks 1 and 2 (or on hand-made counts for testing).
 **Scope.** Following `examples/two_stage_chain/`, add `sample.py`, `postprocess.py`,
 `.sbatch` files, `submit.sh` and `run_local.py` for the SQD workload, using
 `RunDir.stage`, `provenance.record_stage` and the existing run-directory contract. Add
-`HYBRID_BACKEND` selection (`aer` by default). Depends on tasks 2 and 3. Hand-written
-`.sbatch` files only.
+`HYBRID_BACKEND` selection (`aer` by default). On hardware the sample stage uses
+`ExecutorSampler` (`qrmi.primitives.ibm`) with `default_shots` set explicitly. Depends on tasks 2
+and 3. Hand-written `.sbatch` files only.
 **Acceptance.**
 - [ ] A local run produces `samples.json`, `result.json` and `provenance.json`.
 - [ ] `submit.sh` test against a fake `sbatch`, like the two-stage example.
@@ -110,10 +120,15 @@ tasks 1 and 2 (or on hand-made counts for testing).
 ## 5. Pattern 2: realistic fan-out workload and local driver (about 6 h)
 
 **Scope.** In `examples/array_fan_out/` (or a new example), replace the GHZ task with a small
-parameter sweep over circuits on a simulator, and add a `run_local.py` that runs all tasks and
-the collect step without Slurm.
+parameter sweep on a simulator, and add a `run_local.py` that runs all tasks and the collect
+step without Slurm. Follow the two-level shape in [pattern-02-design.md](pattern-02-design.md):
+`submit.sh` writes a `grid.json` (sweep points and chunk size), task `i` runs chunk `i` as one
+multi-circuit job (or one parameter-array circuit), and collect merges the chunks and finds the
+minimum. Confirm the workload and the mapping with the mentor first. A hardware path is
+optional and must stay small (Open Plan budget).
 **Acceptance.**
-- [ ] `run_local.py --root DIR` produces `result.json`.
+- [ ] `run_local.py --root DIR` produces `result.json` (landscape and minimum).
+- [ ] The chunk size is a parameter; the number of tasks follows from the grid.
 - [ ] A test covers one task failing: collect exits non-zero and the manifest shows the
       failing task id.
 - [ ] Pattern 2 README updated.
@@ -131,7 +146,7 @@ mentor approval before coding.
 
 ## 7. Run the job-array integration tests and the remaining SIGTERM checks on the testbed (about 5 h)
 
-**Scope.** Set up the testbed ([testing-on-the-testbed.md](testing-on-the-testbed.md)) and run
+**Scope.** Set up the testbed (slurm-qiskit-cluster v0.3.1; [testing-on-the-testbed.md](testing-on-the-testbed.md)) and run
 `PYTHONPATH=src pytest -m integration`, including `test_job_array_fan_out` and
 `test_job_array_failed_tasks_are_recorded`, which have not been run yet. Fix whatever breaks in
 the example or test. Also run the two SIGTERM checks still listed as unverified in
@@ -143,9 +158,9 @@ killed by a signal blocks an `afterok` dependent.
 - [ ] `docs/testing-on-the-testbed.md` status note updated with the date and the result.
 - [ ] No credentials in logs or commits.
 
-## 8. Pattern 3: design note (about 5 h)
+## 8. Pattern 4: design note (about 5 h)
 
-**Scope.** Write `docs/pattern-03-design.md` for the variational loop: one long allocation
+**Scope.** Write `docs/pattern-04-design.md` for the variational loop: one long allocation
 versus chained jobs with checkpoints, the checkpoint format (using
 `checkpoint.atomic_write_json`), failure and resume behavior, and the execution class
 (declare plainly if it needs a session). Design only, no implementation.
