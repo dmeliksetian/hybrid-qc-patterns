@@ -110,10 +110,15 @@ tasks 1 and 2 (or on hand-made counts for testing).
 ## 5. Pattern 2: realistic fan-out workload and local driver (about 6 h)
 
 **Scope.** In `examples/array_fan_out/` (or a new example), replace the GHZ task with a small
-parameter sweep over circuits on a simulator, and add a `run_local.py` that runs all tasks and
-the collect step without Slurm.
+parameter sweep on a simulator, and add a `run_local.py` that runs all tasks and the collect
+step without Slurm. Follow the two-level shape in [pattern-02-design.md](pattern-02-design.md):
+`submit.sh` writes a `grid.json` (sweep points and chunk size), task `i` runs chunk `i` as one
+multi-circuit job (or one parameter-array circuit), and collect merges the chunks and finds the
+minimum. Confirm the workload and the mapping with the mentor first. A hardware path is
+optional and must stay small (Open Plan budget).
 **Acceptance.**
-- [ ] `run_local.py --root DIR` produces `result.json`.
+- [ ] `run_local.py --root DIR` produces `result.json` (landscape and minimum).
+- [ ] The chunk size is a parameter; the number of tasks follows from the grid.
 - [ ] A test covers one task failing: collect exits non-zero and the manifest shows the
       failing task id.
 - [ ] Pattern 2 README updated.

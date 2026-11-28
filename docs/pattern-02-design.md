@@ -38,9 +38,38 @@ array, and then reports the cancelled tasks as not done.
 Tasks are independent: no task reads another task's output, and the only coupling is the run
 directory on a shared filesystem. `%K` caps how many tasks run at once.
 
-**Open: mapping tasks to inputs.** The example uses the task id as the random seed. A real
-workload needs a rule such as "task `i` runs parameter point `i` of a sweep" or "task `i`
-runs circuit `i` from an input file". Decide when the workload is chosen.
+### Two levels: Slurm chunks, QPU jobs with many circuits
+A Slurm array does **not** make quantum execution parallel. Separately submitted jobs each go
+through the provider's queue, and a QPU runs the jobs it is given in turn (IBM batch mode
+runs a few jobs of one batch in parallel, on most backends about five). The realistic way to
+run a sweep on hardware is therefore **one job that carries many circuits or parameter sets**:
+the Sampler and Estimator primitives take a list of circuits (PUBs), and one PUB can hold a
+whole parameter array. The pattern has two levels:
+
+1. **Inner (quantum):** a task builds one multi-PUB job (or one PUB with a parameter array)
+   for its slice of the sweep and submits it.
+2. **Outer (Slurm):** the array splits the sweep into chunks. Task `i` runs chunk `i`, and
+   collect merges the chunks.
+
+The array is worth having when the sweep is too big for one job (job inputs are limited in
+size), when the classical work per point (transpile, simulate, post-process) dominates, and
+for failure isolation: a failed chunk is re-run alone. On a simulator, `NUM_TASKS` can be
+large and the speedup is real. On hardware, keep `NUM_TASKS` small (about 1 to 4, each with a
+sizeable chunk): the time is set by the queue and the QPU budget, not by Slurm.
+
+**Mapping tasks to inputs (proposed).** `submit.sh` writes a `grid.json` (the sweep points and
+the chunk size) into the run directory; task `i` runs chunk `i`, and `NUM_TASKS` is the number
+of chunks. The example workload is a parameter sweep (see "Example workload"). **Open:**
+confirm the rule with the mentor before implementing it.
+
+**Open: multi-PUB jobs through QRMI.** Check that the `ExecutorSampler` / `ExecutorEstimator`
+classes (`qrmi.primitives.ibm`, qrmi 0.27.0) accept several PUBs per job, and what a job
+costs, before building the hardware path on it.
+
+**Open: waiting inside Slurm.** A task that blocks on a QPU queue holds its allocation, and the
+testbed's `quantum` partition has a 30-minute limit. A submit-then-poll design (tasks submit
+and record the job id, a later stage fetches the results) may fit better than waiting inside
+the task.
 
 ## Run directory contract
 ```
@@ -77,16 +106,21 @@ pattern should use the same convention as Pattern 1 ([pattern-01-design.md](patt
 one environment variable, `HYBRID_BACKEND`, defaulting to a local simulator, with credentials
 from the environment only.
 
-**Open: concurrency on hardware.** Many array tasks submitting to one QPU resource at once
-interacts with the quantum partition's limits (`quantum`, node `q1`, 30-minute cap on the
-testbed). Choose `%K` for hardware runs deliberately, and measure before claiming anything.
+**Open: concurrency and budget on hardware.** Many array tasks submitting to one QPU resource
+at once interacts with the quantum partition's limits (`quantum`, node `q1`, 30-minute cap on
+the testbed) and queues behind one another at the provider. The IBM Open Plan allows about 10
+minutes of QPU time per 28 days per account, and a multi-circuit job uses the same QPU time as
+the circuits it contains. Choose `%K` and chunk sizes for hardware runs deliberately, keep
+hardware runs small, and measure before claiming anything about speed.
 
 ## Example workload
 Currently generic: each task samples a 4-qubit GHZ circuit with its task id as seed, and
 collect merges the counts and computes the GHZ weight. This exists only to exercise the
-mechanics. **Open:** a realistic workload, for example a parameter sweep over circuits on a
-simulator, with a merge step that does real analysis. See the Pattern 2 seed issues in
-[seed-issues.md](seed-issues.md).
+mechanics. **Proposed:** a parameter sweep, for example the energy landscape of a depth-1 QAOA
+or a small VQE-style ansatz over a grid of two angles, run as chunks (see "Two levels"). Collect
+merges the chunks, finds the minimum and writes the landscape to `result.json`. It runs on a
+simulator by default; the hardware path is a small, optional run. **Open:** confirm the
+workload with the mentor. See the Pattern 2 seed issues in [seed-issues.md](seed-issues.md).
 
 ## Status tracking for concurrent tasks
 
