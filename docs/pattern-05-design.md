@@ -13,26 +13,38 @@ multi-circuit sampling job needs no session); see [execution-classes.md](executi
 
 ## Origin
 The shape comes from the **Proteasome Challenge 2026**, an IBM Quantum challenge for the IBM
-Quantum Developer Conference 2026 (QDC26), written by Thaddeus Pellegrini and released under
-Apache-2.0 (confirm against the challenge repository's `LICENSE`). The challenge computes the
-electronic energy of ixazomib with an embedded-wavefunction (EWF) workflow: Hartree-Fock, one
-cluster per atom, FCI, CCSD or quantum-assisted SQD per cluster by size, and
-partitioned-cumulant energy reconstruction. It runs on IBM Quantum Serverless.
+Quantum Developer Conference 2026 (QDC26, track A, `proteasome-inhibitor`), written by Thaddeus
+Pellegrini. The source files in the challenge carry the header "(C) Copyright IBM and Cleveland
+Clinic Foundation 2026" and the Apache-2.0 license notice, which requires keeping the notice
+and marking changes. The challenge computes the electronic energy of ixazomib with an
+embedded-wavefunction (EWF) workflow: Hartree-Fock, one cluster per atom, FCI, CCSD or
+quantum-assisted SQD per cluster by size, and partitioned-cumulant energy reconstruction. It runs
+on IBM Quantum Serverless.
 
 The local notebook behind this pattern is an adaptation by the project mentor that runs on a
-local kernel instead of Serverless. The challenge's own science code lives in a separate
-`proteasome_challenge` package that its notebook imports, so the adaptation is a reimplementation
-of those steps, not a copy of the notebook. The pattern is not tied to chemistry; the example
-workload is.
+local kernel instead of Serverless. It reimplements the challenge's steps rather than copying
+the notebook; the challenge's science code lives in a separate `proteasome_challenge` package.
+The pattern is not tied to chemistry; the example workload is.
+
+Facts checked against the challenge folder (not the repository root, which was not visible):
+- The ixazomib geometry in the local notebook (`molecule_ixazomib.xyz`) is the challenge's
+  `serverless_bundle/configs/system_ixazomib.xyz` with a comment line added. Treat it as
+  challenge data: keep the attribution.
+- The challenge vendors **Vayesta** (Apache-2.0, unmodified, upstream commit `e9e48c7`) and
+  **qiskit-addon-sqd** (Apache-2.0). Both are compatible with this repo's license, so an
+  optional extra is possible.
+- The challenge's QRMI backend (`quantum_fragment_methods/qpu/qrmi.py`) still uses the old IBM
+  resource names (`qiskit-runtime-service`, `QRMI_IBM_QRS_*`), which stopped working on
+  2026-11-21. Do not copy it; use the new names (see
+  [testing-on-the-testbed.md](testing-on-the-testbed.md)).
 
 Attribution rules for this repo:
-- Credit the challenge, its author and its license in the pattern README and any example.
-- If any code, text or data (for example the ixazomib geometry file) is copied or adapted from
-  the challenge, keep its license and copyright notice, mark the changes, and add a `NOTICE`
-  entry. **Open:** check whether the geometry file and any code were taken from the challenge
-  bundle, and whether the bundle has the same license as the repository.
+- Credit the challenge, IBM Quantum, the Cleveland Clinic Foundation and the author in the
+  pattern README and any example.
+- If any code, text or data is copied or adapted, keep its license and copyright notice, mark the
+  changes, and add a `NOTICE` entry (the geometry file already counts).
 - Cite Nusspickel and Booth, PRX 12, 011046 (2022) for the energy functional.
-- **Open:** add the challenge repository link here.
+- **Open:** confirm the repository-root `LICENSE` of the challenge and add its link here.
 
 ## Workflow
 
@@ -114,7 +126,9 @@ Open Plan budget of about 10 QPU minutes per 28 days per account. A teaching exa
   simulator, as the notebook does for its local runs);
 - a hardware path limited to a few small circuits and few shots, behind an explicit estimate.
 **Open:** dependencies. The notebook needs Vayesta (pinned git commit), PySCF, ffsim and
-qiskit-addon-sqd. Check Vayesta's license and decide whether it is an optional extra.
+qiskit-addon-sqd. Vayesta and qiskit-addon-sqd are Apache-2.0, so an optional extra is
+possible. Vayesta has no PyPI release and builds from source (C compiler, CMake, BLAS), which is
+heavy for CI; decide whether CI installs it or the example runs from a prepared dump.
 
 ## Failure handling
 | Failure | Behaviour |

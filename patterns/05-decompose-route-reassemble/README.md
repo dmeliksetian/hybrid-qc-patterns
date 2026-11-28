@@ -1,8 +1,9 @@
 # Pattern: Decompose, route, reassemble
 
 Status: **proposed, nothing implemented.** Design: [docs/pattern-05-design.md](../../docs/pattern-05-design.md).
-Origin: the Proteasome Challenge 2026 (IBM Quantum, QDC26; Apache-2.0), adapted by the mentor
-to run on a local kernel. Link to be added; attribution rules are in the design note.
+Origin: the Proteasome Challenge 2026 (IBM Quantum and Cleveland Clinic Foundation, QDC26,
+Apache-2.0; author Thaddeus Pellegrini), adapted by the mentor to run on a local kernel. Link to
+be added; attribution rules are in the design note.
 
 ## Problem
 A problem too big to solve whole splits into pieces of very different cost. Solve each piece
