@@ -133,8 +133,10 @@ and checked first.
 **Open.** The challenge workload (ixazomib, 42 fragments, 100,000 shots per circuit,
 fragments of 20 or more orbitals) is far too large for CI, for mentees' laptops and for the
 Open Plan budget of about 10 QPU minutes per 28 days per account. A teaching example needs:
-- a small molecule (or a toy decomposable problem) where **every** piece can be simulated
-  classically, so CI and mentees run it with no QPU;
+- a small molecule (or a toy decomposable problem) where **every** piece, including the
+  quantum-assisted ones, can be run on a simulator, so CI and mentees need no QPU. The pieces do
+  not have to be solvable by exact classical methods; they only have to be small enough to
+  simulate;
 - a local sampling path that exercises the real data flow (for example a symmetry-aware
   simulator, as the notebook does for its local runs);
 - a hardware path limited to a few small circuits and few shots, behind an explicit estimate.
