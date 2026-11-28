@@ -21,6 +21,10 @@ that id, and a reassemble job. Dependencies use `afterok`, except where a Patter
 stage must run after failures (`afterany`). Rationale: submit now, retrieve later, so no task
 waits in a provider queue.
 
+## Example workload
+TODO: find a smaller molecule. The challenge's ixazomib (42 atoms) is too big for CI, laptops and
+the Open Plan budget. See the design note.
+
 ## Quantum step
 TODO for mentee: one `run()` with one circuit per hard piece (same shots for all), through
 `ExecutorSampler` on the testbed, a simulator by default. Estimate the QPU time first.

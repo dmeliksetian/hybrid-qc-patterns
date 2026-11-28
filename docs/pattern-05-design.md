@@ -126,6 +126,10 @@ testbed, hardware runs go through QRMI and `ExecutorSampler` (`qrmi.primitives.i
 `run()` must use the same number of shots.
 
 ## Example workload
+**Open: find a smaller molecule.** The ixazomib workload from the challenge is too big for this
+repo's examples; the pattern needs a smaller molecule (or another decomposable problem) chosen
+and checked first.
+
 **Open.** The challenge workload (ixazomib, 42 fragments, 100,000 shots per circuit,
 fragments of 20 or more orbitals) is far too large for CI, for mentees' laptops and for the
 Open Plan budget of about 10 QPU minutes per 28 days per account. A teaching example needs:
