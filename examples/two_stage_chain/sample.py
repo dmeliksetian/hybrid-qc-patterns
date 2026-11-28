@@ -2,7 +2,8 @@
 
 Uses qiskit's built-in StatevectorSampler, so it needs no simulator package and no QPU.
 It stands in for the "QPU call" stage; swap the sampler for a hardware-eligible
-`ExecutorSampler` (`qrmi.primitives.ibm`; SamplerV2 is deprecated in qrmi 0.27.0) to run on a real backend.
+`ExecutorSampler` (`qrmi.primitives.ibm`; SamplerV2 is deprecated in qrmi 0.27.0) to run on a
+real backend.
 """
 
 import argparse
