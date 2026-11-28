@@ -53,7 +53,7 @@ Attribution rules for this repo:
 - Because the notebook is a derivative, any example built from it carries the Apache-2.0 license
   text, the IBM and Cleveland Clinic Foundation notice where their code or data is used, and a
   statement of the changes (local kernel instead of Serverless).
-- **Open:** add the challenge repository link here.
+- Challenge repository: https://github.com/qiskit-community/qdc-challenges-2026
 
 ## Workflow
 
