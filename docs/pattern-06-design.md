@@ -1,104 +1,166 @@
-# Design: Pattern 6, Sample syndromes, decode at scale
+# Design: Pattern 6, Decompose, route, reassemble
 
-Status: **proposed, nothing implemented.** Stretch candidate, suggested for a mentee interested
-in quantum error correction (QEC). Every item marked **Open** is undecided.
+Status: **proposed, nothing implemented.** Stretch or showcase candidate; the MVP is patterns 1
+and 2. Every item marked **Open** is undecided.
 
 ## Goal
-Show the workflow "produce many QEC syndrome shots, decode them in parallel with a classical
-decoder, and merge the results into logical error rates". It combines Pattern 1 (sample, then
-post-process) with Pattern 2 (fan-out): the decode step is embarrassingly parallel, so a Slurm
-array splits the shots into chunks. It is **offline decoding only**: decoding that must keep
-pace with the hardware in real time is a latency problem that Slurm does not address, and the
-pattern makes no claim about it.
+Show the workflow shape "split one big problem into pieces, solve each piece with the cheapest
+method that is accurate enough, send only the hard pieces to a QPU as one job, then reassemble
+the pieces into one answer". It combines Pattern 1 (sample, then post-process) and Pattern 2
+(fan-out), and adds two ideas of its own: **routing** work to different resources by size, and
+**submit now, retrieve later** for the QPU job. Execution class: hardware-eligible (a
+multi-circuit sampling job needs no session); see [execution-classes.md](execution-classes.md).
 
-## Execution class
-Simulator first. The syndrome source can be a simulator (no session, no QPU). A hardware source
-for a repetition code uses dynamic circuits with mid-circuit measurement; whether that runs in
-job mode on the Open Plan, and through qrmi's `ExecutorSampler`, is **not verified**. Until it is,
-the pattern is `simulator-only` for the sampling step and hardware is an optional extra. See
-[execution-classes.md](execution-classes.md).
+## Origin
+The shape comes from the **Proteasome Challenge 2026**, an IBM Quantum challenge for the IBM
+Quantum Developer Conference 2026 (QDC26, track A, `proteasome-inhibitor`), written by Thaddeus
+Pellegrini. The source files in the challenge carry the header "(C) Copyright IBM and Cleveland
+Clinic Foundation 2026" and the Apache-2.0 license notice, which requires keeping the notice
+and marking changes. The challenge computes the electronic energy of ixazomib with an
+embedded-wavefunction (EWF) workflow: Hartree-Fock, one cluster per atom, FCI, CCSD or
+quantum-assisted SQD per cluster by size, and partitioned-cumulant energy reconstruction. It runs
+on IBM Quantum Serverless.
+
+The local notebook behind this pattern is an adaptation by the project mentor that runs on a
+local kernel instead of Serverless, written using the challenge package. Treat it as a
+**derivative work** of the challenge: a check of 29 of the challenge's Python files found that
+the notebook's own functions are not copies, but two of its helpers follow the challenge's code
+step for step (the cluster mean-field object built from the cluster's own integrals, and the LUCJ
+circuit construction). The partitioned-cumulant energy code was not found in the files checked.
+The pattern is not tied to chemistry; the example workload is.
+
+Facts checked against the challenge repository (`qdc-challenges-2026`):
+- The repository root `LICENSE` is Apache-2.0, matching the file headers.
+- The contest rules forbid sharing solutions during the conference (rule 6); it ended on 13
+  November 2026, and the rules then allow discussing approaches and solutions freely.
+- The ixazomib geometry in the local notebook (`molecule_ixazomib.xyz`) is the challenge's
+  `serverless_bundle/configs/system_ixazomib.xyz` with a comment line added. Treat it as
+  challenge data: keep the attribution.
+- The challenge vendors **Vayesta** (Apache-2.0, unmodified, upstream commit `e9e48c7`) and
+  **qiskit-addon-sqd** (Apache-2.0). Both are compatible with this repo's license, so an
+  optional extra is possible.
+- The challenge's QRMI backend (`quantum_fragment_methods/qpu/qrmi.py`) still uses the old IBM
+  resource names (`qiskit-runtime-service`, `QRMI_IBM_QRS_*`), which stopped working on
+  2026-11-21. Do not copy it; use the new names (see
+  [testing-on-the-testbed.md](testing-on-the-testbed.md)).
+
+Attribution rules for this repo:
+- Credit the challenge, IBM Quantum, the Cleveland Clinic Foundation and the author in the
+  pattern README and any example.
+- If any code, text or data is copied or adapted, keep its license and copyright notice, mark the
+  changes, and add a `NOTICE` entry (the geometry file already counts).
+- Cite Nusspickel and Booth, PRX 12, 011046 (2022) for the energy functional.
+- Because the notebook is a derivative, any example built from it carries the Apache-2.0 license
+  text, the IBM and Cleveland Clinic Foundation notice where their code or data is used, and a
+  statement of the changes (local kernel instead of Serverless).
+- Challenge repository: https://github.com/qiskit-community/qdc-challenges-2026
 
 ## Workflow
 
 ```
- generate ──afterok──▶ decode (array, one task per shot chunk) ──afterany──▶ collect
- (syndromes, split                  each writes out/<i>.json                (checks all chunks,
-  into chunks)                                                               logical error rates)
+ prepare ──afterok──▶ solve classical pieces (array, one task per piece, by size)
+    │                        │
+    └──afterok──▶ sample hard pieces: ONE multi-circuit QPU job, job id saved
+                             │
+        retrieve (polls job id) ─afterok─▶ post-process hard pieces (array)
+                                                   │
+                       reassemble (all pieces) ◀───┘
 ```
 
-1. **generate** (one job, or an array over code distances): produce syndrome shots for a code
-   (a repetition code to start) at one or more distances and noise levels, and write them in
-   chunks of a fixed number of shots to the run directory. The source is a simulator by default
-   (a stabilizer-circuit simulator is the natural candidate), or counts from a hardware run.
-2. **decode** (array): task `i` reads chunk `i`, runs the decoder, and writes the number of
-   shots decoded, the number of logical failures, and the decoder settings to `out/<i>.json`.
-   Tasks never write the manifest; each writes its own `tasks/decode/<i>.json`, as in Pattern 2.
-3. **collect**: runs after the array whatever its exit codes (`afterany`), calls
-   `RunDir.summarize` to check every chunk, then merges the counts per (distance, noise, decoder)
-   into logical error rates with their statistical uncertainty, and writes `result.json`.
+1. **prepare** (one job): run the global step (for example a mean-field calculation) and split
+   the problem into pieces. Write one input file per piece and a catalog with each piece's size.
+2. **route**: a rule on the piece size picks the solver: small pieces exact, medium pieces
+   approximate classical, the largest pieces quantum-assisted. The thresholds are parameters
+   in the run directory, not constants in code.
+3. **classical pieces** (array): task `i` solves piece `i`. Memory per task follows the piece
+   size, so the array may be split into several arrays with different resource requests.
+4. **quantum sampling** (one task): build and transpile the circuits of all hard pieces and
+   submit them as **one job**, with one circuit per piece in one `run()` call. Save the job id
+   in the run directory straight after submission, then exit. This task does not wait in the
+   QPU queue (see "Submit now, retrieve later").
+5. **retrieve** (light job): read the saved job id, wait for the job or poll it, and write the
+   sampled counts per piece.
+6. **post-process hard pieces** (array): task `i` turns piece `i`'s counts into a result.
+7. **reassemble** (one job): check that every piece is `done`, then combine the piece results
+   into the final answer. It uses `RunDir.summarize`, as in Pattern 2.
 
-Chunking is the Pattern 2 mapping rule: task `i` takes chunk `i` of a `chunks.json` written by
-generate, and `NUM_TASKS` is the number of chunks.
-
-## What the example can show
-- Logical error rate against code distance, showing whether the error rate falls as the distance
-  grows (below threshold) or not.
-- A decoder comparison on identical syndromes, as separate decode arrays. As a stretch, hard
-  decoding against decoding that uses the analog "soft" measurement information, in the spirit of
-  Hanisch, Hetenyi and Wootton, *Soft information decoding with superconducting qubits*
-  (arXiv:2411.16228), which reports that soft decoding raised the threshold by about 25 percent on
-  IBM repetition-code experiments. The example should aim to reproduce the comparison in miniature,
-  not the paper's results.
-- Strong scaling of the decode step: the same shots decoded with 1, 2, 4 and 8 tasks, with the
-  timing recorded.
+## Submit now, retrieve later
+A task that blocks on a provider queue holds its Slurm allocation and can hit the partition
+time limit (30 minutes on the `quantum` partition of the testbed). So the submitting task
+records the job id and ends, and a separate retrieve stage reconnects to it. Rules:
+- Write the job id and the ids of the pieces it covers to the run directory atomically,
+  immediately after submission.
+- Reconnect, never resubmit: if the record exists, retrieval uses it, and a second submit is a
+  no-op unless a person deletes the record.
+- Clear the record only after the results are safely stored, never on an interrupt or error:
+  the job may still be running remotely.
+- Estimate the QPU time before submitting (circuit depth, two-qubit gate count, shots) and make
+  submission a deliberate step.
 
 ## Run directory contract
 ```
 <root>/<run_id>/
-  manifest.json              schema version, run_id, stage statuses (generate, decode, collect)
-  chunks.json                chunk id, distance, noise level, shots, seed, decoder
-  shots/<i>.npz              syndrome data for chunk i (format Open)
-  tasks/decode/<i>.json      per-task status, written only by task i
-  out/<i>.json               per-chunk counts and decoder settings
-  result.json                logical error rates with uncertainties
+  manifest.json              schema version, run_id, stage statuses
+  catalog.json               pieces: id, size, chosen solver
+  pieces/<i>.h5              per-piece inputs written by prepare (format decided by the workload)
+  tasks/<stage>/<i>.json     per-task status, written only by task i (as in Pattern 2)
+  out/<i>.json               per-piece result
+  qpu_job.json               job id, piece ids, source of the inputs (see "Submit now")
+  samples/<i>.json           sampled counts per piece, written by retrieve
+  result.json                reassembled answer
   logs/
 ```
-All writes are atomic. Each chunk's seed is recorded, so a re-run of one chunk is reproducible.
 
 ## Library surface (`hybrid_patterns`)
-- Existing: `RunDir.create`, `RunDir.stage(name, task=i)`, `RunDir.summarize`,
-  `checkpoint.atomic_write_json`, `read_json`.
-- **Open: provenance.** Each chunk should record the decoder name and version, its settings, the
-  code and noise parameters and the seed. This needs the per-task provenance layout that
-  Pattern 2 also needs.
-- **Open: retries** are not needed for a simulator source; they matter only for a hardware source.
+- Existing: `RunDir.create`, `RunDir.stage`, `RunDir.summarize`, `checkpoint.atomic_write_json` and
+  `read_json`, `provenance`.
+- **Open: a QPU-job record helper** (`save`, `load`, `clear` for `qpu_job.json`), written once for
+  patterns 3 and 5, with the rules above.
+- **Open: provenance.** Same per-task layout question as Pattern 2.
+- **Open: retries** around submission and retrieval.
 
 ## Backend selection
-`HYBRID_BACKEND`, a local simulator by default, credentials from the environment only (the same
-convention as Pattern 1).
+`HYBRID_BACKEND`, local simulator by default, credentials from the environment only. On the
+testbed, hardware runs go through QRMI and `ExecutorSampler` (`qrmi.primitives.ibm`), with
+`default_shots` set explicitly. One `run()` carries many circuits, but all circuits in one
+`run()` must use the same number of shots.
+
+## Example workload
+**Open: find a smaller molecule.** The ixazomib workload from the challenge is too big for this
+repo's examples; the pattern needs a smaller molecule (or another decomposable problem) chosen
+and checked first.
+
+**Open.** The challenge workload (ixazomib, 42 fragments, 100,000 shots per circuit,
+fragments of 20 or more orbitals) is far too large for CI, for mentees' laptops and for the
+Open Plan budget of about 10 QPU minutes per 28 days per account. A teaching example needs:
+- a small molecule (or a toy decomposable problem) where **every** piece, including the
+  quantum-assisted ones, can be run on a simulator, so CI and mentees need no QPU. The pieces do
+  not have to be solvable by exact classical methods; they only have to be small enough to
+  simulate;
+- a local sampling path that exercises the real data flow (for example a symmetry-aware
+  simulator, as the notebook does for its local runs);
+- a hardware path limited to a few small circuits and few shots, behind an explicit estimate.
+**Open:** dependencies. The notebook needs Vayesta (pinned git commit), PySCF, ffsim and
+qiskit-addon-sqd. Vayesta and qiskit-addon-sqd are Apache-2.0, so an optional extra is
+possible. Vayesta has no PyPI release and builds from source (C compiler, CMake, BLAS), which is
+heavy for CI; decide whether CI installs it or the example runs from a prepared dump.
 
 ## Failure handling
-Same as Pattern 2: a failed or killed decode task is recorded in its own file, collect still runs
-(`afterany`), marks `decode` failed with the chunk ids that are not done, and exits non-zero; one
-chunk is re-run by resubmitting its task and then collect.
+| Failure | Behaviour |
+|---|---|
+| a classical piece fails | its task file says `failed`; reassemble marks the stage failed and lists the ids |
+| submission fails | no `qpu_job.json` is written; rerun the sampling task |
+| the QPU job fails or is cancelled | retrieve reports it and keeps `qpu_job.json`; a person decides whether to delete it and resubmit |
+| retrieve is interrupted | rerun it; it reconnects to the saved job |
+| one piece needs a re-run | rerun its task only, then rerun reassemble |
 
 ## Testing
-- Unit (CI, simulator only): chunking is deterministic from the seed; decoding a tiny chunk gives
-  the expected failures; merging counts into rates and uncertainties; a missing chunk makes collect
-  fail; an unprotected qubit has a higher logical error rate than the code at low noise.
-- Integration (`@pytest.mark.integration`): the full chain on the testbed with a simulator source.
-  A hardware run is optional and never required to pass.
-
-## Open
-- **Decoder.** Which classical decoder (or decoders) to use, whether the library installs in CI,
-  and its license. Not decided, not checked.
-- **Syndrome source and format.** The simulator, the file format, and how large a chunk should be
-  (memory and file count).
-- **Hardware path.** Whether dynamic-circuit repetition codes run in job mode on the Open Plan and
-  through `ExecutorSampler`; the QPU budget (about 10 minutes per 28 days per account) limits any
-  hardware run to a small distance and few shots.
-- **Scope.** Repetition code only at first; whether a second code is worth adding.
+- Unit (CI, simulator only): routing by size; the job record rules (write, reconnect, no
+  duplicate submit, clear only after results); reassembly from pieces; a missing piece makes
+  reassemble fail.
+- Integration (`@pytest.mark.integration`): the full chain on the testbed with simulator
+  backends. A small hardware run is optional and never required to pass.
 
 ## Out of scope
-Real-time or low-latency decoding, full surface-code experiments, sessions, and claims about
-decoder speed or accuracy beyond what the example measures.
+Large production molecules, error mitigation (Pattern 5), sessions, and any claim about
+accuracy or speed on hardware.

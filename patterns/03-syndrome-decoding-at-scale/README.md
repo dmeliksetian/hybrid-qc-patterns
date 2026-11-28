@@ -1,6 +1,6 @@
 # Pattern: Sample syndromes, decode at scale
 
-Status: **proposed, nothing implemented.** Design: [docs/pattern-06-design.md](../../docs/pattern-06-design.md).
+Status: **proposed, nothing implemented.** Design: [docs/pattern-03-design.md](../../docs/pattern-03-design.md).
 
 ## Problem
 Quantum error correction experiments produce huge numbers of syndrome shots that a classical

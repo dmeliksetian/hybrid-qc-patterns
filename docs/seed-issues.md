@@ -61,7 +61,7 @@ needs testbed access (see below); if it is not ready, C starts with issue 5 and 
 later.
 
 Not placed in the first two weeks: issue 4 waits for issues 2 and 3, so it starts in week three
-with whoever is free. Issue 8 (Pattern 3 design note) has no dependencies and is a good
+with whoever is free. Issue 8 (Pattern 4 design note) has no dependencies and is a good
 filler for anyone who finishes early.
 
 ### Which issues need the Slurm testbed
@@ -158,9 +158,9 @@ killed by a signal blocks an `afterok` dependent.
 - [ ] `docs/testing-on-the-testbed.md` status note updated with the date and the result.
 - [ ] No credentials in logs or commits.
 
-## 8. Pattern 3: design note (about 5 h)
+## 8. Pattern 4: design note (about 5 h)
 
-**Scope.** Write `docs/pattern-03-design.md` for the variational loop: one long allocation
+**Scope.** Write `docs/pattern-04-design.md` for the variational loop: one long allocation
 versus chained jobs with checkpoints, the checkpoint format (using
 `checkpoint.atomic_write_json`), failure and resume behavior, and the execution class
 (declare plainly if it needs a session). Design only, no implementation.

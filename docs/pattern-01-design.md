@@ -45,7 +45,7 @@ The run directory is passed to the jobs as an exported `RUN_DIR` environment var
 - `provenance.collect(...)` / `provenance.record_stage(path, stage, **extra)`: versions,
   backend, job ids. `collect` returns the record; `record_stage` calls it and stores the
   result under the `stage` key of `provenance.json`, so each stage owns its own entry.
-- `checkpoint.atomic_write_json` / `read_json` (loop-state checkpointing is for pattern 3).
+- `checkpoint.atomic_write_json` / `read_json` (loop-state checkpointing is for pattern 4).
 - No Slurm helper: hand-written `.sbatch` files and a short `submit.sh` that chains them
   with `sbatch --parsable --dependency=afterok`.
 - `retry.with_backoff(fn, ...)` around the QPU submit, bounded attempts, only for

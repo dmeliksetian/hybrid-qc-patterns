@@ -225,5 +225,5 @@ be submitted again by hand with `NUM_TASKS` exported.
 
 ## Out of scope
 Locking the manifest, an attempt counter for requeued tasks, dynamic task generation, task
-dependencies inside the array, Pattern 3 and the mitigation wrapper, and anything needing a
+dependencies inside the array, Pattern 4 and the mitigation wrapper, and anything needing a
 Runtime session.
