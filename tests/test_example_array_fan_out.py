@@ -98,3 +98,25 @@ def test_work_rejects_bad_task_ids(tmp_path):
         assert _run("work.py", "--run-dir", run.path, f"--task={bad}").returncode == 2
     assert not (run.path / "tasks").exists() and not (run.path / "out").exists()
     assert not (tmp_path / "x.json").exists()
+
+
+def test_sbatch_files_set_partition_and_time():
+    for name in ("work", "collect"):
+        text = (EXAMPLE / f"{name}.sbatch").read_text()
+        assert "#SBATCH --partition=normal" in text
+        assert "#SBATCH --time=" in text
+
+
+@needs_posix
+def test_submit_sh_relative_root_is_relative_to_caller(tmp_path, fake_slurm):
+    """submit.sh changes into the example directory; a relative ROOT must not follow it."""
+    env = {**fake_slurm(201), "PYTHONPATH": str(SRC)}
+    caller = tmp_path / "caller"
+    caller.mkdir()
+    out = subprocess.run(
+        ["bash", str(EXAMPLE / "submit.sh"), "runs", "2"],
+        cwd=caller, capture_output=True, text=True, env=env, check=True,
+    ).stdout
+    (run_path,) = (caller / "runs").iterdir()
+    assert f"run dir: {run_path.resolve()}" in out
+    assert not (EXAMPLE / "runs").exists()

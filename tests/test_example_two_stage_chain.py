@@ -77,6 +77,8 @@ def test_sbatch_files_have_headers():
         assert f"#SBATCH --job-name=tsc-{stage}" in text
         assert "set -euo pipefail" in text
         assert f"python -u {stage}.py" in text
+        assert "#SBATCH --partition=normal" in text
+        assert "#SBATCH --time=" in text
 
 
 @needs_posix
@@ -91,3 +93,18 @@ def test_submit_sh_cancels_sample_when_second_submit_fails(tmp_path, fake_slurm)
     assert first.startswith("sbatch") and second.startswith("sbatch")
     assert cancel == "scancel 101"  # the already-submitted sample job is not left running
     assert "postprocess job:" not in proc.stdout
+
+
+@needs_posix
+def test_submit_sh_relative_root_is_relative_to_caller(tmp_path, fake_slurm):
+    """submit.sh changes into the example directory; a relative ROOT must not follow it."""
+    env = {**fake_slurm(101), "PYTHONPATH": str(SRC)}
+    caller = tmp_path / "caller"
+    caller.mkdir()
+    out = subprocess.run(
+        ["bash", str(EXAMPLE / "submit.sh"), "runs"],
+        cwd=caller, capture_output=True, text=True, env=env, check=True,
+    ).stdout
+    (run_path,) = (caller / "runs").iterdir()
+    assert f"run dir: {run_path.resolve()}" in out
+    assert not (EXAMPLE / "runs").exists()

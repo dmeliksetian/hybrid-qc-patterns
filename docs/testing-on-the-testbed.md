@@ -100,7 +100,7 @@ Run it from the directory holding both files, on the login node:
 
 ```bash
 export PYTHONPATH=/shared/data/NAME/src
-RUN_DIR=$(python -c 'from hybrid_patterns.rundir import RunDir; print(RunDir.create("/shared/data/sigterm-check/runs", ["sample"]).path)')
+RUN_DIR=$(python -m hybrid_patterns.rundir new /shared/data/sigterm-check/runs sample)
 export RUN_DIR
 JOB=$(sbatch --parsable --output="$RUN_DIR/logs/%j.out" stage.sbatch)
 for i in $(seq 60); do   # wait for "started"; give up after 60 s or if the job ended

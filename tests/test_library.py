@@ -244,3 +244,32 @@ def test_task_path_rejects_bad_stage_names(tmp_path, stage):
     with pytest.raises(ValueError):
         run.tasks(stage)
     assert not (tmp_path / "tasks").exists() and not (run.path / "tasks").exists()
+
+
+def _rundir_cli(*args, cwd=None):
+    return subprocess.run(
+        [sys.executable, "-m", "hybrid_patterns.rundir", *args],
+        capture_output=True, text=True, cwd=cwd, check=False,
+    )
+
+
+def test_rundir_cli_new_creates_and_prints_absolute_path(tmp_path):
+    out = _rundir_cli("new", "runs", "a", "b", "--run-id", "r1", cwd=tmp_path)
+    assert out.returncode == 0, out.stderr
+    path = out.stdout.strip()
+    assert path == str((tmp_path / "runs" / "r1").resolve())
+    run = RunDir(path)
+    assert run.logs_dir.is_dir()
+    stages = run.manifest()["stages"]
+    assert list(stages) == ["a", "b"]
+    assert {s["status"] for s in stages.values()} == {"pending"}
+
+
+def test_rundir_cli_new_refuses_existing_run_id(tmp_path):
+    assert _rundir_cli("new", str(tmp_path), "a", "--run-id", "r1").returncode == 0
+    again = _rundir_cli("new", str(tmp_path), "a", "--run-id", "r1")
+    assert again.returncode != 0 and "FileExistsError" in again.stderr
+
+
+def test_rundir_cli_needs_root_and_a_stage(tmp_path):
+    assert _rundir_cli("new", str(tmp_path)).returncode != 0
