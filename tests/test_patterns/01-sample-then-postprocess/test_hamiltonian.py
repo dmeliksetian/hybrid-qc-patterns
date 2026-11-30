@@ -3,6 +3,7 @@ Unit tests for SIAM Hamiltonian and exact ground-state energy.
 """
 
 import math
+import sys
 from importlib import util
 from pathlib import Path
 
@@ -17,6 +18,7 @@ SRC = (
 spec = util.spec_from_file_location("pattern01_hamiltonian", SRC)
 hamiltonian_mod = util.module_from_spec(spec)
 assert spec.loader is not None
+sys.modules[spec.name] = hamiltonian_mod
 spec.loader.exec_module(hamiltonian_mod)
 
 
