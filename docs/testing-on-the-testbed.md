@@ -12,11 +12,12 @@ This page only lists what matters for this repo; the cluster's own docs cover th
 - [UPGRADING.md](https://github.com/dmeliksetian/slurm-qiskit-cluster/blob/v0.3.1/UPGRADING.md):
   the QRMI rename (below)
 
-> Status: the steps below were run on v0.3.0 (2026-11-06) and have **not** been rerun on v0.3.1
-> (the cluster's v0.3.1 upgrade is in place and needs no configuration change). They used
-> `tests/test_slurm_chain_integration.py`,
-> which runs `examples/two_stage_chain/submit.sh` for real (simulator only, no QPU): 2 passed
-> in about 9 s. The QPU path has **not** been tested.
+> Status: the integration tests were last run on 2026-11-29 (commit `962dd0c`) on a cluster with
+> v0.3.x node images and a shared environment with Python 3.12.15 and Qiskit 2.6.2. v0.4.0, which
+> moves to Python 3.13, has **not** been tested. `tests/test_slurm_chain_integration.py` runs
+> `examples/two_stage_chain/submit.sh` and `examples/array_fan_out/submit.sh` for real, including
+> their failure paths (simulator only, no QPU): 4 passed in about 24 s. The manual SIGTERM check
+> below was not rerun; its result is dated separately. The QPU path has **not** been tested.
 
 ## Important points
 
@@ -34,8 +35,12 @@ This page only lists what matters for this repo; the cluster's own docs cover th
 5. **This repo is not pip-installed on the cluster.** Put a checkout under `shared/data/`
    on the host (that path is gitignored by the testbed repo, unlike other `shared/`
    subdirectories) and set `PYTHONPATH=/shared/data/<checkout>/src`. Job scripts must do
-   the same in their `setup` lines. Uncommitted work can be copied with `rsync -a
-   --exclude .git --exclude __pycache__ ./ <testbed>/shared/data/<checkout>/`.
+   the same in their `setup` lines. Uncommitted work can be copied from the repo root with:
+
+   ```bash
+   rsync -a --exclude .git --exclude private --exclude __pycache__ --exclude .pytest_cache \
+     --exclude .ruff_cache --exclude '*.egg-info' ./ <testbed>/shared/data/<checkout>/
+   ```
 6. **No QPU needed for most tests.** Run the Slurm chain with a simulator backend on the
    `normal` partition. Real hardware needs the `quantum` partition (`--gres=qpu:1
    --qpu=<name>`, 30-minute cap) and an IBM account configured in the cluster.
@@ -58,7 +63,7 @@ PYTHONPATH=src pytest -m integration
 ```
 
 `pyproject.toml` deselects integration tests by default, and the `-m` on the command line
-overrides that (verified: `14 deselected, 2 selected`). CI never runs them. The container
+overrides that (verified: `61 deselected, 4 selected`). CI never runs them. The container
 user is `root`; Python is 3.12 in `/shared/pyenv`.
 
 ## Checking that SIGTERM reaches a stage under sbatch
