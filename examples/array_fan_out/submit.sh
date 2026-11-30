@@ -3,15 +3,14 @@
 # work.sbatch as a job array, then collect.sbatch once the whole array has ended
 # (afterany): collect always runs and summarize decides whether every task succeeded.
 set -euo pipefail
-cd "$(dirname "$0")"
 ROOT=${1:?usage: submit.sh ROOT [NUM_TASKS] [work.py args...]}
+# Make ROOT absolute before the cd below (see examples/two_stage_chain/submit.sh).
+case $ROOT in /*) ;; *) ROOT="$PWD/$ROOT" ;; esac
+cd "$(dirname "$0")"
 NUM_TASKS=${2:-8}
 PARTITION=${PARTITION:-normal}
 
-RUN_DIR=$(PYTHONPATH=../../src python -c '
-import sys
-from hybrid_patterns.rundir import RunDir
-print(RunDir.create(sys.argv[1], ["fanout", "collect"]).path)' "$ROOT")
+RUN_DIR=$(PYTHONPATH=../../src python -m hybrid_patterns.rundir new "$ROOT" fanout collect)
 # Exported, not --export=ALL,...: see examples/two_stage_chain/submit.sh.
 export RUN_DIR NUM_TASKS
 
