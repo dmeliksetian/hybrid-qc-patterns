@@ -26,7 +26,7 @@ class SIAMHamiltonian:
     fci_dim: int
 
     @property
-    def num_qubit(self) -> int:
+    def num_qubits(self) -> int:
         """Two qubits per spatial orbital (spin-up and spin-down)."""
         return 2 * self.num_orbitals
 
@@ -46,7 +46,7 @@ def build_siam_integrals(
     *,
     v: float = 1.0,
     t: float = 1.0,
-    u: float = 1.0,
+    u: float = 10.0,
     impurity_index: int = 0,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
@@ -156,7 +156,8 @@ def exact_ground_state_energy(hamiltonian: SIAMHamiltonian) -> float:
 
     nz_indices = np.argwhere(h2e != 0.0)
     for p, q, r, s in nz_indices:
-        coeff = 0.5 * float(h2e[p, q, r, s])
+        val = float(h2e[p, q, r, s])
+        half_val = 0.5 * val
 
         # Same-spin (alpha-alpha and beta-beta)
         for spin_dets, spin_idx, is_alpha in (
@@ -182,7 +183,7 @@ def exact_ground_state_energy(hamiltonian: SIAMHamiltonian) -> float:
                 m4 = m3 | (1 << int(p))
                 j_s = spin_idx.get(m4)
                 if j_s is not None:
-                    total_coeff = coeff * s1 * s2 * s3 * s4
+                    total_coeff = half_val * s1 * s2 * s3 * s4
                     if is_alpha:
                         for ib in range(n_b):
                             mat[i_s * n_b + ib, j_s * n_b + ib] += total_coeff
@@ -216,7 +217,7 @@ def exact_ground_state_energy(hamiltonian: SIAMHamiltonian) -> float:
                 jb = beta_idx.get(mb2)
                 if jb is not None:
                     mat[ia * n_b + ib, ja * n_b + jb] += (
-                        2.0 * coeff * sign_q * sign_p * sign_s * sign_r
+                        val * sign_q * sign_p * sign_s * sign_r
                     )
 
     csr = mat.tocsr()
@@ -231,7 +232,7 @@ def get_siam_hamiltonian_and_energy(
     *,
     v: float = 1.0,
     t: float = 1.0,
-    u: float = 1.0,
+    u: float = 10.0,
     impurity_index: int = 0,
     nelec: tuple[int, int] | None = None,
 ) -> tuple[SIAMHamiltonian, float]:

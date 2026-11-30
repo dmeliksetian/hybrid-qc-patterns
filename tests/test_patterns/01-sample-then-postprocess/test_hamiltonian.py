@@ -8,13 +8,13 @@ from pathlib import Path
 
 import pytest
 
-MODULE_PATH = (
-    Path(__file__).resolve().parents[1]
+SRC = (
+    Path(__file__).resolve().parents[3]
     / "patterns"
     / "01-sample-then-postprocess"
     / "hamiltonian.py"
 )
-spec = util.spec_from_file_location("pattern01_hamiltonian", MODULE_PATH)
+spec = util.spec_from_file_location("pattern01_hamiltonian", SRC)
 hamiltonian_mod = util.module_from_spec(spec)
 assert spec.loader is not None
 spec.loader.exec_module(hamiltonian_mod)
