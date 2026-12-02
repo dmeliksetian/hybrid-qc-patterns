@@ -1,4 +1,4 @@
-"""Collect stage: check every array task finished, then merge the counts.
+"""Collect stage: check every array task finished, then merge the outputs.
 
 Runs after the array finishes, whatever its tasks did (afterany). ``summarize`` is the only
 manifest writer for the fanout stage; it marks the stage failed, raises, and this job exits
@@ -18,14 +18,16 @@ STAGE = "collect"
 
 
 def merge(outputs):
-    counts, shots = {}, 0
-    for out in outputs:
-        shots += out["shots"]
-        for bitstring, c in out["counts"].items():
-            counts[bitstring] = counts.get(bitstring, 0) + c
-    n = len(next(iter(counts)))
-    weight = (counts.get("0" * n, 0) + counts.get("1" * n, 0)) / shots
-    return {"tasks": len(outputs), "shots": shots, "ghz_weight": weight, "counts": counts}
+    points = [point for output in outputs for point in output["points"]]
+
+    width = 4
+    if len(points) != width * width:
+        raise ValueError("Expected 16 sweep points for a 4 x 4 grid")
+
+    grid = [points[start : start + width] for start in range(0, len(points), width)]
+    best_point = min(points, key=lambda point: point["objective"])
+
+    return {"grid": grid, "best_point": best_point}
 
 
 def main(argv=None):
