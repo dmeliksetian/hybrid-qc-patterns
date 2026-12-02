@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 
 
 def run_local(run, num_tasks, shots):
-    """Run each worker chunk in order, stopping at the first failure."""
+    """Run each worker chunk in order, then collect the results."""
     for task in range(num_tasks):
         cmd = [
             sys.executable,
@@ -26,7 +26,17 @@ def run_local(run, num_tasks, shots):
             "--shots",
             str(shots),
         ]
-        subprocess.run(cmd, check=True)
+        subprocess.run(cmd, check=False)
+
+    cmd = [
+        sys.executable,
+        str(HERE / "collect.py"),
+        "--run-dir",
+        str(run.path),
+        "--num-tasks",
+        str(num_tasks),
+    ]
+    subprocess.run(cmd, check=True)
 
 
 def main(argv=None):
@@ -46,7 +56,7 @@ def main(argv=None):
     num_tasks = ceil(len(points) / args.chunk_size)
 
     run_path = args.run_dir.resolve()
-    run = RunDir.create(run_path.parent, ["fanout"], run_id=run_path.name)
+    run = RunDir.create(run_path.parent, ["fanout", "collect"], run_id=run_path.name)
     atomic_write_json(run.path / "grid.json", {"chunk_size": args.chunk_size, "points": points})
 
     run_local(run, num_tasks, args.shots)
