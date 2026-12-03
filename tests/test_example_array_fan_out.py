@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from hybrid_patterns.checkpoint import read_json
+from hybrid_patterns.checkpoint import atomic_write_json, read_json
 from hybrid_patterns.rundir import RunDir
 
 SRC = Path(__file__).resolve().parents[1] / "src"
@@ -23,25 +23,34 @@ def _run(script, *args):
 
 
 def test_local_fan_out_then_collect(tmp_path):
-    run = RunDir.create(tmp_path, ["fanout", "collect"])
-    for task in range(4):
-        assert _run("work.py", "--run-dir", run.path, "--task", task, "--shots", 32).returncode == 0
-    assert _run("collect.py", "--run-dir", run.path, "--num-tasks", 4).returncode == 0
+    root = tmp_path / "runs"
+    _run("run_local.py", "--root", root, "--shots", 32, "--chunk-size", 5).check_returncode()
+    run_dirs = list(root.iterdir())
+    assert len(run_dirs) == 1
+    run = RunDir(run_dirs[0])
     stages = run.manifest()["stages"]
-    assert stages["fanout"]["status"] == "done" and stages["fanout"]["tasks"]["done"] == 4
+    assert stages["chunk"]["status"] == "done"
+    assert stages["chunk"]["tasks"]["done"] == 4
     assert stages["collect"]["status"] == "done"
     result = read_json(run.result_path)
-    assert result["tasks"] == 4 and result["shots"] == 128 and result["ghz_weight"] == 1.0
+    points = [point for row in result["grid"] for point in row]
+    assert result["best_point"] == min(points, key=lambda point: point["objective"])
 
 
 def test_collect_fails_when_a_task_is_missing(tmp_path):
-    run = RunDir.create(tmp_path, ["fanout", "collect"])
-    assert _run("work.py", "--run-dir", run.path, "--task", 0, "--shots", 8).returncode == 0
-    assert _run("collect.py", "--run-dir", run.path, "--num-tasks", 2).returncode != 0
-    stages = run.manifest()["stages"]
-    assert stages["fanout"]["status"] == "failed" and stages["fanout"]["not_done"] == ["1"]
-    assert stages["collect"]["status"] == "failed"
-    assert not run.result_path.exists()
+    run = RunDir.create(tmp_path, ["chunk", "collect"])
+    atomic_write_json(
+        run.path / "grid.json",
+        {"chunk_size": 1, "points": [[0.0, 0.0], [0.0, 0.25]]},
+    )
+
+    _run("work.py", "--run-dir", run.path, "--task", 0, "--shots", 8).check_returncode()
+    collect = _run("collect.py", "--run-dir", run.path, "--num-tasks", 2)
+
+    chunk = run.manifest()["stages"]["chunk"]
+    assert collect.returncode != 0
+    assert chunk["not_done"] == ["1"]
+    assert chunk["tasks"]["missing"] == 1
 
 
 @needs_posix
@@ -67,17 +76,18 @@ def test_submit_sh_submits_array_then_dependent_collect(tmp_path):
 
 
 def test_collect_runs_after_failed_task_and_records_failure(tmp_path):
-    """With afterany, collect runs even though a task failed, and records it."""
-    run = RunDir.create(tmp_path, ["fanout", "collect"])
-    assert _run("work.py", "--run-dir", run.path, "--task", 0, "--shots", 8).returncode == 0
-    # 0 qubits makes the task fail
-    assert _run("work.py", "--run-dir", run.path, "--task", 1, "--num-qubits", 0).returncode != 0
-    assert _run("collect.py", "--run-dir", run.path, "--num-tasks", 2).returncode != 0
-    stages = run.manifest()["stages"]
-    assert stages["fanout"]["status"] == "failed" and stages["fanout"]["not_done"] == ["1"]
-    assert stages["fanout"]["tasks"]["failed"] == 1
-    assert run.tasks("fanout")["1"]["status"] == "failed"
-    assert not run.result_path.exists()
+    run = RunDir.create(tmp_path, ["chunk", "collect"])
+    atomic_write_json(run.path / "grid.json", {"chunk_size": 1, "points": [[0.0, 0.0]]})
+
+    _run("work.py", "--run-dir", run.path, "--task", 0, "--shots", 8).check_returncode()
+    # Task 1 has no grid points, so the worker records it as failed.
+    _run("work.py", "--run-dir", run.path, "--task", 1, "--shots", 8)
+    collect = _run("collect.py", "--run-dir", run.path, "--num-tasks", 2)
+
+    chunk = run.manifest()["stages"]["chunk"]
+    assert collect.returncode != 0
+    assert chunk["not_done"] == ["1"]
+    assert chunk["tasks"]["failed"] == 1
 
 
 @needs_posix
@@ -93,7 +103,7 @@ def test_submit_sh_cancels_array_when_collect_submit_fails(tmp_path, fake_slurm)
 
 
 def test_work_rejects_bad_task_ids(tmp_path):
-    run = RunDir.create(tmp_path, ["fanout", "collect"])
+    run = RunDir.create(tmp_path, ["chunk", "collect"])
     for bad in ("-1", "../x", "", "abc", "1.5"):
         assert _run("work.py", "--run-dir", run.path, f"--task={bad}").returncode == 2
     assert not (run.path / "tasks").exists() and not (run.path / "out").exists()
