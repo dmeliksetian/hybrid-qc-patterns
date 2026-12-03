@@ -1,7 +1,7 @@
 # Pattern: Batch fan-out
 
-Status: **partly implemented.** The array mechanics and per-task status tracking exist, with a
-generic example (`examples/array_fan_out/`). A realistic workload for the pattern does not.
+Status: **partly implemented.** The example (`examples/array_fan_out/`) runs a 16-point,
+two-angle QAOA Max-Cut sweep locally on Aer. The Slurm job array still needs testbed validation.
 
 ## Problem
 Run many independent quantum or simulator tasks (parameter points, circuits, seeds) as one
@@ -10,7 +10,7 @@ finished.
 
 ## Execution class
 `hardware-eligible`: independent tasks need no session. The current example uses a local
-statevector sampler only. See [docs/execution-classes.md](../../docs/execution-classes.md).
+Aer simulator only. See [docs/execution-classes.md](../../docs/execution-classes.md).
 
 ## Slurm mechanism
 Fan-out does not make quantum execution parallel: separately submitted jobs queue at the
@@ -19,51 +19,52 @@ a parameter array), and use the Slurm array to split a large sweep into chunks, 
 task. The array pays off for simulator runs, for heavy classical work per point, and for
 isolating failures. See [docs/pattern-02-design.md](../../docs/pattern-02-design.md).
 
-A job array (`sbatch --array=0-N-1%K`, the `%K` capping concurrent tasks) followed by a collect
-job with `--dependency=afterany:<array job>`, which starts once every task has ended, whatever
-its exit code, so a failure is always recorded in the manifest and collect exits non-zero.
-`submit.sh` creates the run directory, exports `RUN_DIR` and `NUM_TASKS`,
-and chains both.
+A job array (`sbatch --array=0-N-1%K`, the `%K` capping concurrent tasks) is followed by a
+collect job with `--dependency=afterany:<array job>`, which starts once every task has ended,
+whatever its exit code.
+`submit.sh` creates the run directory and writes the sweep points and chunk size to
+`grid.json` before submitting jobs. It computes the task count as
+`ceil(len(points) / chunk_size)` and exports `RUN_DIR` and `NUM_TASKS`.
 
-Tasks never write `manifest.json`: each writes its own `tasks/<stage>/<task>.json` through
-`RunDir.stage(name, task=...)`, and the collect stage folds them with `RunDir.summarize`.
+Tasks never write `manifest.json`. Each writes its own `tasks/chunk/<task>.json` through
+`RunDir.stage("chunk", task=...)`, and the collect stage folds them with `RunDir.summarize`.
 Rationale: [docs/pattern-02-design.md](../../docs/pattern-02-design.md).
 
 ## Quantum step
-Implemented (generic example): each task samples a GHZ circuit with its task id as seed and
-writes `out/<task>.json`.
-
-TODO for mentee: a realistic per-task workload. Proposed: a parameter sweep (for example a
-two-angle QAOA or VQE-style landscape) where task `i` runs chunk `i` of a `grid.json` as one
-multi-circuit job, on a simulator by default. Confirm the mapping with the mentor first.
+Task `i` reads chunk `i` from `grid.json` and evaluates all its parameter pairs in a single
+Estimator call on Aer. Each task writes the objective values to `out/<id>.json`.
 
 ## Classical step
-Implemented (generic example): `collect.py` merges the counts and computes the GHZ weight into
-`result.json`.
-
-TODO for mentee: the merge or analysis for the realistic workload.
+`collect.py` verifies that every chunk completed, merges the objective values, and writes
+`result.json` with the landscape (`grid`) and its minimum (`best_point`). If a task fails
+or is missing, collect exits non-zero and records its ID in `manifest.json`.
 
 ## How to run
-1. On a simulator (no Slurm needed): run `work.py --run-dir <dir> --task <i>` for each task,
-   then `collect.py --run-dir <dir> --num-tasks N`, in a run directory made with
-   `RunDir.create(root, ["fanout", "collect"])`. There is no single local driver script yet.
+1. On a simulator (no Slurm needed), run
+   `python examples/array_fan_out/run_local.py --root /tmp/hybrid-runs --chunk-size 5`.
 2. On the Slurm testbed: `examples/array_fan_out/submit.sh /shared/data/hybrid-runs 8`
 
 See `examples/array_fan_out/README.md`.
 
 ## Tradeoffs
 - One small status file per task: intended for hundreds to low thousands of tasks.
-- The manifest entry for the fan-out stage is updated only when `summarize` runs; use
-  `run.tasks(stage)` to see live progress.
+- The manifest entry for the `chunk` stage is updated only when `summarize` runs. Use
+  `run.tasks("chunk")` to see live progress.
 - A task cancelled while pending writes no file and counts as `missing`.
-- Collect uses `afterany`, so it also runs after a failed or cancelled array; it then marks
-  `fanout` `failed` in the manifest and exits non-zero instead of leaving it `pending`.
+- Collect uses `afterany`, so it also runs after a failed or cancelled array. It then marks
+  `chunk` `failed` in the manifest and exits non-zero instead of leaving it `pending`.
 - A requeued task overwrites its own file; there is no attempt counter.
 
 ## Expected output
-For the generic example, `<root>/<run_id>/` with `tasks/fanout/<i>.json` and `out/<i>.json` per
-task, a manifest whose `fanout` entry has `tasks` counts, `result.json` with the merged counts,
-and `logs/`. This example does not write `provenance.json`.
+Each run creates a directory at `<root>/<run_id>/` with these files.
+
+- `grid.json` stores the sweep points and chunk size.
+- `tasks/chunk/<id>.json` records each task's status.
+- `out/<id>.json` stores each task's objective values.
+- `manifest.json` records the `chunk` and `collect` stages, including task counts and any
+  failed or missing task IDs.
+- `result.json` stores the landscape and minimum after successful collection.
+- `logs/` holds Slurm job logs.
 
 TODO for mentee: record provenance per task (`provenance.record_stage` rewrites one shared
 `provenance.json`, so it is not safe to call from parallel tasks as is; decide on a per-task
