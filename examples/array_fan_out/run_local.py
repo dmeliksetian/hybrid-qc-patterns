@@ -14,6 +14,13 @@ HERE = Path(__file__).resolve().parent
 
 STAGE = "chunk"
 
+def sweep_points():
+    gamma_values = [i * pi / 4 for i in range(4)]
+    beta_values = [i * pi / 16 for i in range(4)]
+    
+    points = list(product(gamma_values, beta_values))
+
+    return points
 
 def run_local(run, num_tasks, shots):
     """Run each worker chunk in order, then collect the results."""
@@ -52,9 +59,7 @@ def main(argv=None):
     if args.chunk_size <= 0:
         p.error("--chunk-size must be a positive integer")
 
-    gamma_values = [i * pi / 4 for i in range(4)]
-    beta_values = [i * pi / 16 for i in range(4)]
-    points = list(product(gamma_values, beta_values))
+    points = sweep_points()
     num_tasks = ceil(len(points) / args.chunk_size)
 
     run = RunDir.create(args.root.resolve(), [STAGE, "collect"])
