@@ -1,6 +1,7 @@
 import os
 import subprocess
 import sys
+from math import ceil
 from pathlib import Path
 
 import pytest
@@ -63,13 +64,23 @@ def test_submit_sh_submits_array_then_dependent_collect(tmp_path):
         f'echo $((200 + $(grep -c ^sbatch {log})))\n'
     )
     (bin_dir / "sbatch").chmod(0o755)
+    root = tmp_path / "runs"
+    chunk_size = 6
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "PYTHONPATH": str(SRC)}
     subprocess.run(
-        ["bash", str(EXAMPLE / "submit.sh"), str(tmp_path / "runs"), "6", "--shots", "8"],
+        ["bash", str(EXAMPLE / "submit.sh"), str(root), str(chunk_size), "--shots", "8"],
         check=True, capture_output=True, text=True, env=env,
     )
+    run_dirs = list(root.iterdir())
+    assert len(run_dirs) == 1
+    grid = read_json(run_dirs[0] / "grid.json")
+    assert grid["chunk_size"] == chunk_size
+    points = grid["points"]
+    num_tasks = ceil(len(points) / chunk_size)
+
     first, second = log.read_text().splitlines()
-    assert "--array=0-5%4" in first and first.endswith("work.sbatch --shots 8")
+    assert f"--array=0-{num_tasks - 1}%4" in first
+    assert first.endswith("work.sbatch --shots 8")
     assert "--dependency=afterany:201" in second
     assert "--kill-on-invalid-dep" not in second
     assert second.endswith("collect.sbatch")
@@ -92,9 +103,10 @@ def test_collect_runs_after_failed_task_and_records_failure(tmp_path):
 
 @needs_posix
 def test_submit_sh_cancels_array_when_collect_submit_fails(tmp_path, fake_slurm):
+    chunk_size = 4
     env = {**fake_slurm(201, fail_on=2), "PYTHONPATH": str(SRC)}
     proc = subprocess.run(
-        ["bash", str(EXAMPLE / "submit.sh"), str(tmp_path / "runs"), "4"],
+        ["bash", str(EXAMPLE / "submit.sh"), str(tmp_path / "runs"), str(chunk_size)],
         capture_output=True, text=True, env=env, check=False,
     )
     assert proc.returncode != 0
