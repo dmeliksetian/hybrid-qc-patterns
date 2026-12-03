@@ -12,6 +12,8 @@ from hybrid_patterns.rundir import RunDir
 
 HERE = Path(__file__).resolve().parent
 
+STAGE = "chunk"
+
 
 def run_local(run, num_tasks, shots):
     """Run each worker chunk in order, then collect the results."""
@@ -41,7 +43,7 @@ def run_local(run, num_tasks, shots):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--run-dir", required=True, type=Path, help="New run directory")
+    p.add_argument("--root", required=True, type=Path, help="Parent directory for run directories")
     p.add_argument("--shots", type=int, default=256)
     p.add_argument("--chunk-size", type=int, default=5)
     args = p.parse_args(argv)
@@ -55,8 +57,7 @@ def main(argv=None):
     points = list(product(gamma_values, beta_values))
     num_tasks = ceil(len(points) / args.chunk_size)
 
-    run_path = args.run_dir.resolve()
-    run = RunDir.create(run_path.parent, ["fanout", "collect"], run_id=run_path.name)
+    run = RunDir.create(args.root.resolve(), [STAGE, "collect"])
     atomic_write_json(run.path / "grid.json", {"chunk_size": args.chunk_size, "points": points})
 
     run_local(run, num_tasks, args.shots)

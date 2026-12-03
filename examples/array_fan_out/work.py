@@ -18,7 +18,7 @@ from qiskit_ibm_runtime.fake_provider import FakeManilaV2
 from hybrid_patterns.checkpoint import atomic_write_json, read_json
 from hybrid_patterns.rundir import RunDir
 
-STAGE = "fanout"
+STAGE = "chunk"
 
 
 def qaoa_max_cut() -> QuantumCircuit:
@@ -48,7 +48,7 @@ def main(argv=None):
     task = int(args.task)
 
     run = RunDir(args.run_dir)
-    with run.stage(STAGE, task=task): # status goes to tasks/fanout/<task>.json
+    with run.stage(STAGE, task=task):  # status goes to tasks/chunk/<task>.json
         grid = read_json(run.path / "grid.json")
         chunk_size = grid["chunk_size"]
 

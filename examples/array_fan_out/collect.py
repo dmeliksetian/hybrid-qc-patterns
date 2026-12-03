@@ -1,7 +1,7 @@
 """Collect stage: check every array task finished, then merge the outputs.
 
 Runs after the array finishes, whatever its tasks did (afterany). ``summarize`` is the only
-manifest writer for the fanout stage; it marks the stage failed, raises, and this job exits
+manifest writer for the chunk stage; it marks the stage failed, raises, and this job exits
 non-zero, if any task is failed or missing.
 
 Limit: task ids must be ``0..N-1`` (``--num-tasks N``): the outputs are read as
@@ -38,7 +38,7 @@ def main(argv=None):
 
     run = RunDir(args.run_dir)
     with run.stage(STAGE):
-        run.summarize("fanout", expected=args.num_tasks)
+        run.summarize("chunk", expected=args.num_tasks)
         outputs = [read_json(run.path / "out" / f"{i}.json") for i in range(args.num_tasks)]
         atomic_write_json(run.result_path, merge(outputs))
 
