@@ -30,7 +30,7 @@ def _brute_force_jw_ground_state(
     nelec: tuple[int, int],
 ) -> float:
     """
-    Return exact ground-state energy via dense Jorden-Wigner in `nelec` sector.
+    Return exact ground-state energy via dense Jordan-Wigner in `nelec` sector.
     """
     n_alpha, n_beta = nelec
     n_qubits = 2 * num_orbitals

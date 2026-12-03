@@ -74,8 +74,8 @@ def build_siam_integrals(
     """
     Build one-body and two-body integrals for a SIAM chain with an open bath.
 
-    `num_orbitals` counts spatial orbitals and energies (`t`, `v`. `u`) are in 
-    units of `t`, `v`, and `u`. The impurity sits at spatial orbital `impurity_index` 
+    `num_orbitals` counts spatial orbitals and energies (`t`, `v`. `u`) are in the same
+    units of `t`, `v`, `u`. The impurity sits at spatial orbital `impurity_index` 
     with onsite energy `eps = -u / 2` (particle-hole symmetric) and couples to the 
     first site of an open bath chain formed by the remaining `num_orbitals - 1` 
     spatial orbitals. Two-body repulsion `u` is placed at `h2e[imp, imp, imp, imp]`, 
@@ -166,7 +166,7 @@ def exact_ground_state_energy(hamiltonian: SIAMHamiltonian) -> float:
 
     Evaluates `sum_{p,q,sigma} h1e[p,q] a†_{p,sigma} a_{q,sigma}` plus
     `0.5 * sum_{p,q,r,s,sigma,tau} h2e[p,q,r,s] a†_{p,sigma} a†_{r,tau} a_{s,tau} a_{q,sigma}`
-    in units of `t`, `v`, and `u`. Assumes `h2e` satisfies
+    in the same units of `t`, `v`, `u`. Assumes `h2e` satisfies
     `h2e[p, q, r, s] == h2e[q, p, s, r] == h2e[r, s, p, q]`.
     """
     norb = hamiltonian.num_orbitals
@@ -292,7 +292,7 @@ def get_siam_hamiltonian_and_energy(
     Return `(hamiltonian, exact_energy)` for `num_orbitals` spatial orbitals.
 
     `num_orbitals` counts spatial orbitals, and energies (`t`, `v`, `u`) are in
-    units of `t`, `v`, and `u`. When `nelec` is `None`, it defaults to
+    the same units of `t`, `v`, `u`. When `nelec` is `None`, it defaults to
     `(num_orbitals // 2, num_orbitals // 2)` (for odd `num_orbitals`, this
     gives `2 * (num_orbitals // 2)` electrons, not half-filling).
     """
