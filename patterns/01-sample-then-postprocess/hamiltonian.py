@@ -9,7 +9,7 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.sparse import lil_matrix
+from scipy.sparse import coo_matrix
 from scipy.sparse.linalg import eigsh
 
 
@@ -41,6 +41,28 @@ def fci_dimension(num_orbitals: int, nelec: tuple[int, int] | None = None) -> in
     return math.comb(num_orbitals, n_alpha) * math.comb(num_orbitals, n_beta)
 
 
+def _validate_nelec(nelec: tuple[int, int], num_orbitals: int) -> tuple[int, int]:
+    """
+    Return validated `(n_alpha, n_beta)` electron counts within `[0, num_orbitals]`.
+    """
+    if isinstance(nelec, (str, bytes)) or len(nelec) != 2:
+        raise ValueError("nelec must be a (n_alpha, n_beta) pair")
+    n_alpha_raw, n_beta_raw = nelec
+    if (
+        isinstance(n_alpha_raw, bool)
+        or isinstance(n_beta_raw, bool)
+        or not isinstance(n_alpha_raw, (int, np.integer))
+        or not isinstance(n_beta_raw, (int, np.integer))
+    ):
+        raise ValueError("nelec entries must be integer")
+    n_alpha, n_beta = int(n_alpha_raw), int(n_beta_raw)
+    if not (0 <= n_alpha <= num_orbitals and 0 <= n_beta <= num_orbitals):
+        raise ValueError(
+            f"nelec={(n_alpha, n_beta)} must satisfy 0 <= n_alpha, n_beta <= {num_orbitals}"
+        )
+    return n_alpha, n_beta
+
+
 def build_siam_integrals(
     num_orbitals: int,
     *,
@@ -50,32 +72,47 @@ def build_siam_integrals(
     impurity_index: int = 0,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
-    Build one-body (`h1e`) and two-body (`h2e`) integrals matching the testbed SIAM.
+    Build one-body and two-body integrals for a SIAM chain with an open bath.
+
+    `num_orbitals` counts spatial orbitals and energies (`t`, `v`. `u`) are in 
+    units of `t`, `v`, and `u`. The impurity sits at spatial orbital `impurity_index` 
+    with onsite energy `eps = -u / 2` (particle-hole symmetric) and couples to the 
+    first site of an open bath chain formed by the remaining `num_orbitals - 1` 
+    spatial orbitals. Two-body repulsion `u` is placed at `h2e[imp, imp, imp, imp]`, 
+    where `h2e[p, q, r, s]` multiplies `0.5 * a†_p a†_r a_s a_q` summed over spins.
     """
     if num_orbitals < 2:
         raise ValueError("num_orbitals must be >= 2")
-    if not (0 <= impurity_index < num_orbitals):
+    if (
+        isinstance(impurity_index, bool) 
+        or not isinstance(impurity_index, (int, np.integer)) 
+        or not (0 <= int(impurity_index) < num_orbitals)
+    ):
         raise ValueError("impurity_index out of range")
 
-    n_bath = num_orbitals - 1
+    imp = int(impurity_index)
     eps = -0.5 * u
-
     h1e = np.zeros((num_orbitals, num_orbitals), dtype=np.float64)
-    if n_bath > 1:
-        bath_hop = -t * np.diag(np.ones(n_bath - 1), k=1) - t * np.diag(np.ones(n_bath - 1), k=-1)
-        h1e[1:, 1:] = bath_hop
 
-    if impurity_index + 1 < num_orbitals:
-        h1e[impurity_index, impurity_index + 1] = -v
-        h1e[impurity_index + 1, impurity_index] = -v
-    h1e[impurity_index, impurity_index] = eps
+    bath_sites = [idx for idx in range(num_orbitals) if idx != imp]
+    for left, right in zip(bath_sites[:-1], bath_sites[1:]):
+        h1e[left, right] = -t
+        h1e[right, left] = -t
+
+    first_bath = bath_sites[0]
+    h1e[imp, first_bath] = -v
+    h1e[first_bath, imp] = -v
+    h1e[imp, imp] = eps
 
     h2e = np.zeros((num_orbitals, num_orbitals, num_orbitals, num_orbitals), dtype=np.float64)
-    h2e[impurity_index, impurity_index, impurity_index, impurity_index] = u
+    h2e[imp, imp, imp, imp] = u
     return h1e, h2e
 
 
 def _det_to_mask(occ: tuple[int, ...]) -> int:
+    """
+    Return bitmask encoding the occupied spatial orbitals in `occ`.
+    """
     mask = 0
     for orb in occ:
         mask |= 1 << orb
@@ -84,8 +121,7 @@ def _det_to_mask(occ: tuple[int, ...]) -> int:
 
 def _cre_ann_sign(mask: int, orb: int) -> tuple[int, int] | None:
     """
-    Annihilate electron at `orb` in `mask`.
-    Returns: `(new_mask, parity_sign)` or `None`.
+    Returns: `(new_mask, parity_sign)` or `None` after annihilating `orb` in `mask`.
     """
     if not (mask & (1 << orb)):
         return None
@@ -101,7 +137,7 @@ def _apply_one_body_spin(
     num_orbitals: int,
 ) -> list[tuple[int, float]]:
     """
-    Apply `sum_{p,q} h1e[p,q] a^dagger_p a_q` on a single spin determinant.
+    Return `(target_det_index, coeff)` pairs from one-body terms on `det_mask`.
     """
     terms: dict[int, float] = {}
     for p in range(num_orbitals):
@@ -127,6 +163,11 @@ def _apply_one_body_spin(
 def exact_ground_state_energy(hamiltonian: SIAMHamiltonian) -> float:
     """
     Compute exact ground-state energy in the `(n_alpha, n_beta)` FCI subspace.
+
+    Evaluates `sum_{p,q,sigma} h1e[p,q] a†_{p,sigma} a_{q,sigma}` plus
+    `0.5 * sum_{p,q,r,s,sigma,tau} h2e[p,q,r,s] a†_{p,sigma} a†_{r,tau} a_{s,tau} a_{q,sigma}`
+    in units of `t`, `v`, and `u`. Assumes `h2e` satisfies
+    `h2e[p, q, r, s] == h2e[q, p, s, r] == h2e[r, s, p, q]`.
     """
     norb = hamiltonian.num_orbitals
     n_alpha, n_beta = hamiltonian.nelec
@@ -141,7 +182,9 @@ def exact_ground_state_energy(hamiltonian: SIAMHamiltonian) -> float:
     n_a = len(alpha_dets)
     n_b = len(beta_dets)
     dim = n_a * n_b
-    mat = lil_matrix((dim, dim), dtype=np.float64)
+    rows: list[int] = []
+    cols: list[int] = []
+    vals: list[float] = []
 
     alpha_1b = [_apply_one_body_spin(m, alpha_idx, h1e, norb) for m in alpha_dets]
     beta_1b = [_apply_one_body_spin(m, beta_idx, h1e, norb) for m in beta_dets]
@@ -150,77 +193,86 @@ def exact_ground_state_energy(hamiltonian: SIAMHamiltonian) -> float:
         for ib in range(n_b):
             row = ia * n_b + ib
             for ja, coeff in alpha_1b[ia]:
-                mat[row, ja * n_b + ib] += coeff
+                rows.append(row)
+                cols.append(ja * n_b + ib)
+                vals.append(coeff)
             for jb, coeff in beta_1b[ib]:
-                mat[row, ia * n_b + jb] += coeff
+                rows.append(row)
+                cols.append(ia * n_b + jb)
+                vals.append(coeff)
 
     nz_indices = np.argwhere(h2e != 0.0)
     for p, q, r, s in nz_indices:
-        val = float(h2e[p, q, r, s])
+        p_i, q_i, r_i, s_i = int(p), int(q), int(r), int(s)
+        val = float(h2e[p_i, q_i, r_i, s_i])
         half_val = 0.5 * val
 
-        # Same-spin (alpha-alpha and beta-beta)
+        # Same-spin (alpha-alpha and beta-beta): a_qacts first, then a_s, then then a†_r, then a†_p.
         for spin_dets, spin_idx, is_alpha in (
             (alpha_dets, alpha_idx, True),
             (beta_dets, beta_idx, False),
         ):
             for i_s, m0 in enumerate(spin_dets):
-                step1 = _cre_ann_sign(m0, int(s))
+                step1 = _cre_ann_sign(m0, q_i)
                 if step1 is None:
                     continue
                 m1, s1 = step1
-                step2 = _cre_ann_sign(m1, int(q))
+                step2 = _cre_ann_sign(m1, s_i)
                 if step2 is None:
                     continue
                 m2, s2 = step2
-                if m2 & (1 << int(r)):
+                if m2 & (1 << r_i):
                     continue
-                s3 = -1 if ((m2 & ((1 << int(r)) - 1)).bit_count() % 2) else 1
-                m3 = m2 | (1 << int(r))
-                if m3 & (1 << int(p)):
+                s3 = -1 if ((m2 & ((1 << r_i) - 1)).bit_count() % 2) else 1
+                m3 = m2 | (1 << r_i)
+                if m3 & (1 << p_i):
                     continue
-                s4 = -1 if ((m3 & ((1 << int(p)) - 1)).bit_count() % 2) else 1
-                m4 = m3 | (1 << int(p))
+                s4 = -1 if ((m3 & ((1 << p_i) - 1)).bit_count() % 2) else 1
+                m4 = m3 | (1 << p_i)
                 j_s = spin_idx.get(m4)
                 if j_s is not None:
                     total_coeff = half_val * s1 * s2 * s3 * s4
                     if is_alpha:
                         for ib in range(n_b):
-                            mat[i_s * n_b + ib, j_s * n_b + ib] += total_coeff
+                            rows.append(i_s * n_b + ib)
+                            cols.append(j_s * n_b + ib)
+                            vals.append(total_coeff)
                     else:
                         for ia in range(n_a):
-                            mat[ia * n_b + i_s, ia * n_b + j_s] += total_coeff
+                            rows.append(ia * n_b + i_s)
+                            cols.append(ia * n_b + j_s)
+                            vals.append(total_coeff)
 
         # Opposite-spin (alpha-beta and beta-alpha)
         for ia, ma0 in enumerate(alpha_dets):
-            s_q = _cre_ann_sign(ma0, int(q))
+            s_q = _cre_ann_sign(ma0, q_i)
             if s_q is None:
                 continue
             ma1, sign_q = s_q
-            if ma1 & (1 << int(p)):
+            if ma1 & (1 << p_i):
                 continue
-            sign_p = -1 if ((ma1 & ((1 << int(p)) - 1)).bit_count() % 2) else 1
-            ma2 = ma1 | (1 << int(p))
+            sign_p = -1 if ((ma1 & ((1 << p_i) - 1)).bit_count() % 2) else 1
+            ma2 = ma1 | (1 << p_i)
             ja = alpha_idx.get(ma2)
             if ja is None:
                 continue
 
             for ib, mb0 in enumerate(beta_dets):
-                c_s = _cre_ann_sign(mb0, int(s))
+                c_s = _cre_ann_sign(mb0, s_i)
                 if c_s is None:
                     continue
                 mb1, sign_s = c_s
-                if mb1 & (1 << int(r)):
+                if mb1 & (1 << r_i):
                     continue
-                sign_r = -1 if ((mb1 & ((1 << int(r)) - 1)).bit_count() % 2) else 1
-                mb2 = mb1 | (1 << int(r))
+                sign_r = -1 if ((mb1 & ((1 << r_i) - 1)).bit_count() % 2) else 1
+                mb2 = mb1 | (1 << r_i)
                 jb = beta_idx.get(mb2)
                 if jb is not None:
-                    mat[ia * n_b + ib, ja * n_b + jb] += (
-                        val * sign_q * sign_p * sign_s * sign_r
-                    )
+                    rows.append(ia * n_b + ib)
+                    cols.append(ja * n_b + jb)
+                    vals.append(val * sign_q * sign_p * sign_s * sign_r)
 
-    csr = mat.tocsr()
+    csr = coo_matrix((vals, (rows, cols)), shape=(dim, dim), dtype=np.float64).tocsr()
     if dim <= 64:
         return float(np.linalg.eigvalsh(csr.toarray())[0])
     evals = eigsh(csr, k=1, which="SA", return_eigenvectors=False)
@@ -238,8 +290,17 @@ def get_siam_hamiltonian_and_energy(
 ) -> tuple[SIAMHamiltonian, float]:
     """
     Return `(hamiltonian, exact_energy)` for `num_orbitals` spatial orbitals.
+
+    `num_orbitals` counts spatial orbitals, and energies (`t`, `v`, `u`) are in
+    units of `t`, `v`, and `u`. When `nelec` is `None`, it defaults to
+    `(num_orbitals // 2, num_orbitals // 2)` (for odd `num_orbitals`, this
+    gives `2 * (num_orbitals // 2)` electrons, not half-filling).
     """
-    resolved_nelec = nelec if nelec is not None else (num_orbitals // 2, num_orbitals // 2)
+    resolved_nelec = (
+        (num_orbitals // 2, num_orbitals // 2) 
+        if nelec is None 
+        else _validate_nelec(nelec, num_orbitals)
+    )
     h1e, h2e = build_siam_integrals(
         num_orbitals,
         v=v,
