@@ -2,15 +2,14 @@
 # submit.sh ROOT [sample.py args...] -- create a run directory under ROOT and submit
 # sample.sbatch, then postprocess.sbatch to start only if sample succeeded.
 set -euo pipefail
-cd "$(dirname "$0")"
 ROOT=${1:?usage: submit.sh ROOT [sample.py args...]}
+# Make ROOT absolute before the cd below, so a relative ROOT means "relative to where you are".
+case $ROOT in /*) ;; *) ROOT="$PWD/$ROOT" ;; esac
+cd "$(dirname "$0")"
 PARTITION=${PARTITION:-normal}
 
 # Run directory: manifest.json plus logs/ (Slurm will not create the --output directory).
-RUN_DIR=$(PYTHONPATH=../../src python -c '
-import sys
-from hybrid_patterns.rundir import RunDir
-print(RunDir.create(sys.argv[1], ["sample", "postprocess"]).path)' "$ROOT")
+RUN_DIR=$(PYTHONPATH=../../src python -m hybrid_patterns.rundir new "$ROOT" sample postprocess)
 # sbatch passes the submit environment to the job, so the stages see RUN_DIR.
 # (Not --export=ALL,RUN_DIR=...: that makes slurmd fetch the user env, which crashes
 # slurmd on the testbed with "clone: Operation not permitted".)

@@ -35,8 +35,7 @@ The Slurm side is plain files. `a.sbatch` and `b.sbatch` are ordinary job script
 read `$RUN_DIR`; `submit.sh` chains them:
 
 ```bash
-RUN_DIR=$(python -c 'import sys; from hybrid_patterns.rundir import RunDir;
-print(RunDir.create(sys.argv[1], ["stage_a", "stage_b"]).path)' /shared/data/my-runs)
+RUN_DIR=$(python -m hybrid_patterns.rundir new /shared/data/my-runs stage_a stage_b)
 
 export RUN_DIR          # sbatch passes the environment to the jobs
 

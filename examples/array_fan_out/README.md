@@ -20,6 +20,7 @@ chunk and 256 shots.
 ## Run on Slurm
 
 ```bash
+# Root on the shared filesystem; a relative root is taken relative to your current directory.
 examples/array_fan_out/submit.sh /shared/data/hybrid-runs 8 --shots 512
 ```
 

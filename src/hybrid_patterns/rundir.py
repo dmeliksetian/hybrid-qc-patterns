@@ -7,8 +7,15 @@
         result.json       written by the postprocess stage
         tasks/<stage>/<task>.json   per-task status of a job-array stage (one writer each)
         logs/             Slurm output
+
+Command line, for shell scripts that submit chained jobs::
+
+    python -m hybrid_patterns.rundir new ROOT STAGE [STAGE ...] [--run-id ID]
+
+creates a run directory under ROOT (like :meth:`RunDir.create`) and prints its path.
 """
 
+import argparse
 import signal
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -268,3 +275,22 @@ class RunDir:
         finally:
             if previous is not None:
                 signal.signal(signal.SIGTERM, previous)
+
+
+def main(argv=None):
+    """Command-line entry point; see the module docstring."""
+    p = argparse.ArgumentParser(
+        prog="python -m hybrid_patterns.rundir", description="Run directory helper."
+    )
+    sub = p.add_subparsers(dest="command", required=True)
+    new = sub.add_parser("new", help="create a run directory and print its path")
+    new.add_argument("root", help="parent directory, on a filesystem every node can see")
+    new.add_argument("stages", nargs="+", help="stage names, in order; all start pending")
+    new.add_argument("--run-id", help="directory name (default: UTC timestamp)")
+    args = p.parse_args(argv)
+    run = RunDir.create(args.root, args.stages, run_id=args.run_id)
+    print(run.path.resolve())
+
+
+if __name__ == "__main__":
+    main()
