@@ -3,8 +3,10 @@
 # work.sbatch as a job array, then collect.sbatch once the whole array has ended
 # (afterany): collect always runs and summarize decides whether every task succeeded.
 set -euo pipefail
-cd "$(dirname "$0")"
 ROOT=${1:?usage: submit.sh ROOT [CHUNK_SIZE] [work.py args...]}
+# Resolve relative run roots from the caller's directory before changing directories.
+case $ROOT in /*) ;; *) ROOT="$PWD/$ROOT" ;; esac
+cd "$(dirname "$0")"
 CHUNK_SIZE=${2:-5}
 PARTITION=${PARTITION:-normal}
 
