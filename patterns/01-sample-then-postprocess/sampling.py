@@ -14,7 +14,7 @@ from qiskit_aer import AerSimulator
 from qiskit_aer.noise import NoiseModel, depolarizing_error
 
 SamplerFn = Callable[[QuantumCircuit, int, int | None, float | None], dict[str, int]]
-_TWO_QUBIT_BASIS_GATES = ("cx", "ecr", "cz", "rxx", "ryy", "xx_plus_yy")
+_TWO_QUBIT_BASIS_GATES = ("cx", "ecr", "cz", "rxx", "ryy")
 
 
 def _validate_inputs(
@@ -81,7 +81,8 @@ def build_xx_plus_yy_brickwork_circuit(
     with spin-up in `[0, num_orbitals)` and spin-down in 
     `[num_orbitals, 2 * num_orbitals)`). Angles are sampled from 
     `np.random.default_rng(seed)`. With noise off, measuring the circuit yields
-    only bitstrings of Hamming weight `n_alpha + n_beta`.
+    only bitstrings of Hamming weight `n_alpha + n_beta`. Bitstrings use 
+    Qiskit ordering with qubit `0` on the right.
     """
     n_alpha, n_beta = _validate_inputs(
         num_orbitals=num_orbitals,
@@ -116,7 +117,7 @@ def _build_two_qubit_noise_model(
     basis_gates: list[str] | None = None,
 ) -> NoiseModel:
     """
-    Return an Aer `NoiseModel` with two-qubit depolarizing error `prob`.
+    Return an non-empty Aer `NoiseModel` with two-qubit depolarizing error `prob`.
     """
     noise_model = NoiseModel()
     error_2q = depolarizing_error(prob, 2)
@@ -125,11 +126,16 @@ def _build_two_qubit_noise_model(
         candidates.update(
             gate for gate in basis_gates if gate in _TWO_QUBIT_BASIS_GATES
         )
+
+    added_count = 0
     for gate in sorted(candidates):
-        try:
-            noise_model.add_all_qubit_quantum_error(error_2q, [gate])
-        except Exception:
-            continue
+        noise_model.add_all_qubit_quantum_error(error_2q, [gate])
+        added_count += 1
+    
+    if added_count == 0:
+        raise RuntimeError(
+            "Two-qubit noise model has no quantum errors; refusing noiseless run."
+        )
     return noise_model
 
 
@@ -185,6 +191,10 @@ def sample_circuit_counts(
     Keeps sampler/backend execution behind one function so a custom sampler or 
     hardware sampler (`ExecutorSampler` when `HYBRID_BACKEND` / `backend` is 
     `"ibm-quantum-compute-service"`) can be passed without changing callers.
+    When `two_qubit_depolarization_prob > 0` on Aer, noise is applied per 
+    decomposed two-qubit gate (`rxx` / `ryy` / two-qubit basis gates), not once 
+    per composite `XXPlusYYGate`. Bitstrings use Qiskit ordering with qubit `0`
+    on the right.
     """
     _validate_inputs(
         num_orbitals=max(1, circuit.num_qubits // 2),
@@ -203,9 +213,10 @@ def sample_circuit_counts(
     )
     if selected_backend == "aer":
         return _sample_on_aer(circuit, shots, seed, two_qubit_depolarizing_prob)
+    
     if selected_backend == "ibm-quantum-compute-service":
         raise NotImplementedError(
-            "Pass a `sampler` callable/wrapper for inm-quantum-compute-service "
+            "Pass a `sampler` callable/wrapper for ibm-quantum-compute-service "
             "or write ExecutorSampler in the sample stage."
         )
     raise ValueError(f"Unsupported backend: {selected_backend!r}")
@@ -223,7 +234,7 @@ def sample_siam_brickwork_counts(
     backend: str | None = None,
 ) -> dict[str, int]:
     """
-    Build the XX+YY brickwork circuit and return sampled bitstring count.
+    Build the XX+YY brickwork circuit and return sampled bitstring counts.
     """
     _validate_inputs(
         num_orbitals=num_orbitals,

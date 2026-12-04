@@ -74,6 +74,28 @@ def test_noise_on_produces_particle_number_voilations():
     assert len(violations) > 0
 
 
+def test_bitstring_places_qubit_zero_on_the_right():
+    # 1 spatial orbital -> 2 qubits: q0 (alpha) is rightmost, q1 (beta) is leftmost
+    qc = sampling_mod.build_xx_plus_yy_brickwork_circuit(
+        num_orbitals=1,
+        nelec=(1, 0),
+        num_layers=1,
+        seed=7,
+    )
+    assert qc.num_qubits == 2
+    counts = sampling_mod.sample_circuit_counts(qc, shots=64, seed=7)
+    assert list(counts.keys()) == ["01"]
+
+
+def test_noise_model_error_propagates_instead_of_silent_fallback(monkeypatch):
+    def _boom(*args, **kwargs):
+        raise RuntimeError("injected noise error")
+
+    monkeypatch.setattr(sampling_mod, "depolarizing_error", _boom)
+    with pytest.raises(RuntimeError, match="injected noise error"):
+        sampling_mod._build_two_qubit_noise_model(0.1)
+
+
 def test_custom_sampler_parameter_overrides_default():
     seen: list[tuple[int, int | None]] = []
 
