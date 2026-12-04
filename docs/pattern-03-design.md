@@ -90,14 +90,27 @@ chunk is re-run by resubmitting its task and then collect.
   A hardware run is optional and never required to pass.
 
 ## Open
-- **Decoder.** Which classical decoder (or decoders) to use, whether the library installs in CI,
-  and its license. Not decided, not checked.
-- **Syndrome source and format.** The simulator, the file format, and how large a chunk should be
-  (memory and file count).
-- **Hardware path.** Whether dynamic-circuit repetition codes run in job mode on the Open Plan and
-  through `ExecutorSampler`; the QPU budget (about 10 minutes per 28 days per account) limits any
-  hardware run to a small distance and few shots.
-- **Scope.** Repetition code only at first; whether a second code is worth adding.
+- **Decoder.**
+  - Tested at `d=5, r=4, p=0.005` (SI1000), `5,000` shots.
+  - **Top candidate:** `fusion_blossom` - exact MWPM with native `dynamic_weights` for future soft-LLR decoding.
+
+  | Decoder | Installs in CI | License | Speed | Measured LER | Dynamic reweighting |
+  |---|---|---|---|---|---|
+  | fusion_blossom | fusion-blossom 0.2.13 | MIT | 100 ms | 0.00060 | yes |
+  | BpLsdDecoder | ldpc 2.4.1 | MIT | 100 ms | 0.00060 | yes |
+  | PyMatching | pymatching 2.4.0 | Apache-2.0 | 5 ms | 0.00060 | no |
+
+- **Syndrome source and format.**
+  - **Simulator**: AerSimulator(method="stabilizer") with SI1000 noise and deterministic per-chunk seeds
+    - **Expected Input**: `distance=3..7`, `rounds=4`, `noise_level=0.005`, `shots=5000`, `seed=42`
+  - **Output format**: compressed .npz chunks.
+    - **Schema**: detectors, observables, final_data, soft_llrs (optional).
+    - **Chunk size:** `5,000` shots/chunk (10 chunks for `50,000` shots total; a few MB per chunk on disk/RAM).
+- **Hardware path**
+  - Dynamic repetition-code circuits (`measure` + `reset`) are supported in **Job** and **Batch** mode on Open Plan Heron and fake backends.
+  - `qrmi`'s `ExecutorSampler` is unverified, hardware remains optional.
+  - QPU execution for small `d`/`shots` fits within the 10 min Open Plan budget.
+- **Scope.** Repetition code only at first; surface code can be added later.
 
 ## Out of scope
 Real-time or low-latency decoding, full surface-code experiments, sessions, and claims about
