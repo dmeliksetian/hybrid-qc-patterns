@@ -3,24 +3,16 @@
 import argparse
 import subprocess
 import sys
-from itertools import product
-from math import ceil, pi
+from math import ceil
 from pathlib import Path
+
+from sweep import STAGE, sweep_grid
 
 from hybrid_patterns.checkpoint import atomic_write_json
 from hybrid_patterns.rundir import RunDir
 
 HERE = Path(__file__).resolve().parent
 
-STAGE = "chunk"
-
-def sweep_points():
-    gamma_values = [i * pi / 4 for i in range(4)]
-    beta_values = [i * pi / 16 for i in range(4)]
-    
-    points = list(product(gamma_values, beta_values))
-
-    return points
 
 def run_local(run, num_tasks, shots):
     """Run each worker chunk in order, then collect the results."""
@@ -35,7 +27,9 @@ def run_local(run, num_tasks, shots):
             "--shots",
             str(shots),
         ]
-        subprocess.run(cmd, check=False)
+        worker = subprocess.run(cmd, check=False)
+        if worker.returncode:
+            print(f"Worker task {task} failed with exit code {worker.returncode}.", file=sys.stderr)
 
     cmd = [
         sys.executable,
@@ -59,13 +53,20 @@ def main(argv=None):
     if args.chunk_size <= 0:
         p.error("--chunk-size must be a positive integer")
 
-    points = sweep_points()
-    num_tasks = ceil(len(points) / args.chunk_size)
+    grid = sweep_grid(args.chunk_size)
+    num_tasks = ceil(len(grid["points"]) / args.chunk_size)
 
     run = RunDir.create(args.root.resolve(), [STAGE, "collect"])
-    atomic_write_json(run.path / "grid.json", {"chunk_size": args.chunk_size, "points": points})
+    atomic_write_json(run.path / "grid.json", grid)
 
-    run_local(run, num_tasks, args.shots)
+    print(f"run dir: {run.path}", flush=True)
+    try:
+        run_local(run, num_tasks, args.shots)
+    except subprocess.CalledProcessError as exc:
+        p.exit(
+            exc.returncode,
+            f"Collect failed with exit code {exc.returncode}. See {run.path / 'manifest.json'}.\n",
+        )
 
 
 if __name__ == "__main__":

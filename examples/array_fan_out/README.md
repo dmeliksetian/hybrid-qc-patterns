@@ -1,43 +1,51 @@
 # Example: job-array fan-out
 
-This example evaluates a depth-1 QAOA Max-Cut circuit on a local Aer simulator. It sweeps
-16 pairs of angles `(gamma, beta)` and minimizes the negative expected cut. Each worker
-evaluates one chunk of angle pairs in a single Estimator call.
+Fan out N independent tasks as a Slurm job array, then collect. Demonstrates per-task status
+files (no shared writer) from [docs/pattern-02-design.md](../../docs/pattern-02-design.md).
 
-## Run locally
-
-From the repository root, install the simulator dependencies and run the sweep:
-
-```bash
-python -m pip install -e ".[sim]"
-python examples/array_fan_out/run_local.py --root /tmp/hybrid-runs --chunk-size 5
-```
-
-The driver runs the workers in order and then runs collect. A chunk size of 5 splits the
-16 points into four tasks containing 5, 5, 5, and 1 point. The defaults are 5 points per
-chunk and 256 shots.
-
-## Run on Slurm
+1. `work.py` / `work.sbatch`: one array task; samples a GHZ circuit with seed = task id,
+   writes `out/<task>.json`. Status goes to `tasks/fanout/<task>.json` via
+   `run.stage("fanout", task=...)`; the manifest is not touched.
+2. `collect.py` / `collect.sbatch`: runs `afterany` on the whole array, so it always runs. `run.summarize(...)`
+   folds the task files into the manifest and, if any task is failed or missing, marks the
+   stage `failed` and exits non-zero,
+   then the counts are merged into `result.json`.
+3. `submit.sh ROOT [NUM_TASKS] [work.py args...]`: creates the run directory and chains both.
 
 ```bash
 # Root on the shared filesystem; a relative root is taken relative to your current directory.
 examples/array_fan_out/submit.sh /shared/data/hybrid-runs 8 --shots 512
 ```
 
-The first argument is the shared run root. The optional second argument is the chunk size.
-Here, `submit.sh` submits two array tasks of eight points each. It schedules collect with
-an `afterany` dependency so that collect runs even if a worker fails.
+## The same fan-out by hand
 
-## Run files
+`submit.sh` only automates these steps. Run them once on the login node to see what it does
+(from the repository root, with `/shared/pyenv` active):
 
-Both entry points create `<root>/<run_id>/` and write the ordered sweep points and chunk
-size to `grid.json`. Task IDs start at zero. Task `i` starts at point `i * chunk_size`,
-evaluates up to `chunk_size` points, and writes its estimates to `out/<i>.json`. Its status
-goes in `tasks/chunk/<i>.json`.
+```bash
+cd examples/array_fan_out
+# 1. Create the run directory (manifest.json and logs/); export what the jobs read.
+export NUM_TASKS=8
+export RUN_DIR=$(PYTHONPATH=../../src python -m hybrid_patterns.rundir \
+    new /shared/data/hybrid-runs fanout collect)
+# 2. Submit the array: tasks 0..NUM_TASKS-1, at most 4 running at once; keep its job id.
+W=$(sbatch --parsable --array=0-$((NUM_TASKS - 1))%4 \
+    --output="$RUN_DIR/logs/%A_%a-work.out" work.sbatch)
+# 3. Submit collect to run once every task has ended, whatever the outcome.
+sbatch --dependency=afterany:$W --output="$RUN_DIR/logs/%j-collect.out" collect.sbatch
+```
 
-Collect checks every expected task and updates `manifest.json`. On success, it writes
-`result.json` with the landscape in `grid` and the point with the lowest estimated
-objective in `best_point`. If a task fails or is missing, collect exits non-zero and
-records its ID in the manifest under `stages.chunk.not_done`.
+`%A` is the array's job id and `%a` the task id, so each task gets its own log. `afterany` on
+the array waits for every task, success or not; `collect` then decides, through
+`summarize`, whether the stage succeeded. `--time` in `work.sbatch` limits each task, not the
+whole array. Watch progress with `squeue --me` and `ls "$RUN_DIR/tasks/fanout"`.
 
-See the [Batch fan-out pattern](../../patterns/02-batch-fan-out/README.md) for the workflow design.
+Execution class: hardware-eligible in spirit (no session), but this example uses a local
+statevector sampler only. See [docs/execution-classes.md](../../docs/execution-classes.md).
+
+## Limits
+
+`collect.py` reads `out/0.json ... out/N-1.json`, so task ids must be `0..N-1`; sparse ids such
+as `--array=1-10` are not supported by the example (`RunDir.summarize` itself supports them).
+To adapt it, pass the id list to `summarize("fanout", expected=ids)` and read the matching
+`out/<id>.json` files instead of `range(N)`.

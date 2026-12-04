@@ -1,7 +1,7 @@
-"""Collect stage: check every array task finished, then merge the outputs.
+"""Collect stage: check every array task finished, then merge the counts.
 
 Runs after the array finishes, whatever its tasks did (afterany). ``summarize`` is the only
-manifest writer for the chunk stage; it marks the stage failed, raises, and this job exits
+manifest writer for the fanout stage; it marks the stage failed, raises, and this job exits
 non-zero, if any task is failed or missing.
 
 Limit: task ids must be ``0..N-1`` (``--num-tasks N``): the outputs are read as
@@ -18,16 +18,14 @@ STAGE = "collect"
 
 
 def merge(outputs):
-    points = [point for output in outputs for point in output["points"]]
-
-    width = 4
-    if len(points) != width * width:
-        raise ValueError("Expected 16 sweep points for a 4 x 4 grid")
-
-    grid = [points[start : start + width] for start in range(0, len(points), width)]
-    best_point = min(points, key=lambda point: point["objective"])
-
-    return {"grid": grid, "best_point": best_point}
+    counts, shots = {}, 0
+    for out in outputs:
+        shots += out["shots"]
+        for bitstring, c in out["counts"].items():
+            counts[bitstring] = counts.get(bitstring, 0) + c
+    n = len(next(iter(counts)))
+    weight = (counts.get("0" * n, 0) + counts.get("1" * n, 0)) / shots
+    return {"tasks": len(outputs), "shots": shots, "ghz_weight": weight, "counts": counts}
 
 
 def main(argv=None):
@@ -38,7 +36,7 @@ def main(argv=None):
 
     run = RunDir(args.run_dir)
     with run.stage(STAGE):
-        run.summarize("chunk", expected=args.num_tasks)
+        run.summarize("fanout", expected=args.num_tasks)
         outputs = [read_json(run.path / "out" / f"{i}.json") for i in range(args.num_tasks)]
         atomic_write_json(run.result_path, merge(outputs))
 

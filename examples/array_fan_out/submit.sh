@@ -1,32 +1,16 @@
 #!/bin/bash
-# submit.sh ROOT [CHUNK_SIZE] [work.py args...] -- create a run directory under ROOT, submit
+# submit.sh ROOT [NUM_TASKS] [work.py args...] -- create a run directory under ROOT, submit
 # work.sbatch as a job array, then collect.sbatch once the whole array has ended
 # (afterany): collect always runs and summarize decides whether every task succeeded.
 set -euo pipefail
-ROOT=${1:?usage: submit.sh ROOT [CHUNK_SIZE] [work.py args...]}
-# Resolve relative run roots from the caller's directory before changing directories.
+ROOT=${1:?usage: submit.sh ROOT [NUM_TASKS] [work.py args...]}
+# Make ROOT absolute before the cd below (see examples/two_stage_chain/submit.sh).
 case $ROOT in /*) ;; *) ROOT="$PWD/$ROOT" ;; esac
 cd "$(dirname "$0")"
-CHUNK_SIZE=${2:-5}
+NUM_TASKS=${2:-8}
 PARTITION=${PARTITION:-normal}
 
-RUN_SETUP=$(PYTHONPATH=../../src python -c '
-import sys
-from math import ceil
-
-from hybrid_patterns.checkpoint import atomic_write_json
-from hybrid_patterns.rundir import RunDir
-from run_local import STAGE, sweep_points
-
-chunk_size = int(sys.argv[2])
-if chunk_size <= 0:
-    sys.exit("chunk size must be a positive integer")
-
-points = sweep_points()
-run = RunDir.create(sys.argv[1], [STAGE, "collect"])
-atomic_write_json(run.path / "grid.json", {"chunk_size": chunk_size, "points": points})
-print(ceil(len(points) / chunk_size), run.path)' "$ROOT" "$CHUNK_SIZE")
-read -r NUM_TASKS RUN_DIR <<< "$RUN_SETUP"
+RUN_DIR=$(PYTHONPATH=../../src python -m hybrid_patterns.rundir new "$ROOT" fanout collect)
 # Exported, not --export=ALL,...: see examples/two_stage_chain/submit.sh.
 export RUN_DIR NUM_TASKS
 
