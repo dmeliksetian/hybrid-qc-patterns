@@ -12,12 +12,14 @@ This page only lists what matters for this repo; the cluster's own docs cover th
 - [UPGRADING.md](https://github.com/dmeliksetian/slurm-qiskit-cluster/blob/v0.3.1/UPGRADING.md):
   the QRMI rename (below)
 
-> Status: the integration tests were last run on 2026-11-29 (commit `962dd0c`) on a cluster with
-> v0.3.x node images and a shared environment with Python 3.12.15 and Qiskit 2.6.2. v0.4.0, which
-> moves to Python 3.13, has **not** been tested. `tests/test_slurm_chain_integration.py` runs
-> `examples/two_stage_chain/submit.sh` and `examples/array_fan_out/submit.sh` for real, including
-> their failure paths (simulator only, no QPU): 4 passed in about 24 s. The manual SIGTERM check
-> below was not rerun; its result is dated separately. The QPU path has **not** been tested.
+> On 2026-12-05, all six simulator integration tests from commit `d43d1c6` passed in 43.29 s
+> on the v0.3.1 Slurm testbed with Python 3.12.16, pytest 9.0.2, Qiskit 2.6.2, and Aer 0.18.2.
+> `tests/test_slurm_chain_integration.py` exercises the `submit.sh` scripts in
+> `examples/two_stage_chain`, `examples/array_fan_out`, and `patterns/02-batch-fan-out`,
+> including the failure path for each workflow.
+>
+> The manual SIGTERM check has a separate result below. Validation of the QPU path and
+> v0.4.0 (Python 3.13) is pending.
 
 ## Important points
 
@@ -62,9 +64,9 @@ cd /shared/data/<checkout>
 PYTHONPATH=src pytest -m integration
 ```
 
-`pyproject.toml` deselects integration tests by default, and the `-m` on the command line
-overrides that (verified: `61 deselected, 4 selected`). CI never runs them. The container
-user is `root`; Python is 3.12 in `/shared/pyenv`.
+`pyproject.toml` deselects integration tests by default, including in CI. The `-m integration`
+option selects them for this run. The container user is `root`, and `/shared/pyenv` uses
+Python 3.12.
 
 ## Checking that SIGTERM reaches a stage under sbatch
 

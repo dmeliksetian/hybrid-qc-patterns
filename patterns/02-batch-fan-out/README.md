@@ -1,7 +1,6 @@
 # Pattern: Batch fan-out
 
-Status: **partly implemented.** The QAOA sweep runs locally on Aer. Slurm execution still
-needs testbed validation.
+The QAOA sweep runs locally on Aer and has passed Slurm integration tests on the testbed.
 
 ## GHZ example
 
@@ -98,8 +97,10 @@ layout first).
 The QAOA workflow is covered by `tests/test_patterns/02-batch-fan-out/test_array_fan_out.py`.
 The GHZ example is covered by `tests/test_example_array_fan_out.py`, and `tests/test_library.py`
 covers the shared array logic.
-The testbed tests `test_job_array_fan_out` and
-`test_job_array_failed_tasks_are_recorded` in `tests/test_slurm_chain_integration.py`
-have been written but not yet run on the testbed.
 
-TODO for mentee: run those integration tests on the testbed and report the result.
+Both QAOA integration tests in `tests/test_slurm_chain_integration.py` passed on the Slurm
+testbed using Aer. `test_job_array_fan_out` checks that all expected chunks finish, that
+`result.json` contains a 4×4 grid, and that the best point is near `(π/2, π/8)`.
+`test_collect_fails_when_chunk_statuses_are_missing` uses `--shots 0` and checks that
+the collector runs, fails, records the missing chunk task IDs in `not_done`, and leaves
+no `result.json`.
