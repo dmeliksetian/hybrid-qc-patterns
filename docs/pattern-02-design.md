@@ -1,8 +1,8 @@
 # Design: Pattern 2, Batch fan-out
 
-Status: **partly implemented.** The QAOA workflow runs end to end locally on Aer. The GHZ
-example demonstrates the array mechanics and per-task status tracking. Real Slurm execution
-still needs testbed validation. Library helper usage is in [helpers.md](helpers.md).
+The QAOA workflow runs end to end on Aer, both locally and on the Slurm testbed. The GHZ
+example demonstrates the array mechanics and per-task status tracking. Library helper usage is
+in [helpers.md](helpers.md).
 
 ## Goal
 Show the "run many independent quantum or simulator tasks, then combine the results" shape
@@ -228,15 +228,20 @@ be submitted again by hand with `NUM_TASKS` exported.
   failed, running and missing tasks (`tests/test_library.py`); the example run locally task
   by task plus collect; collect failing when a task is missing; `submit.sh` against a fake
   `sbatch` (`tests/test_example_array_fan_out.py`).
-- Integration (`@pytest.mark.integration`, testbed only): `test_job_array_fan_out` submits the
-  real array, waits for collect, and checks the manifest and `result.json`.
-  `test_job_array_failed_tasks_are_recorded` makes every task fail and checks that collect
-  still runs, exits non-zero, and the manifest says `fanout` `failed`. Both have been written
-  but **not yet run on the testbed**, so the per-task approach and the `afterany` behavior are
-  verified locally only (against a fake `sbatch`).
 - `tests/test_patterns/02-batch-fan-out/test_array_fan_out.py` runs the QAOA sweep locally,
   checks collection failures for missing tasks and invalid grid sizes, and tests Slurm
-  submission and cleanup with a fake `sbatch`. The QAOA workflow awaits real-Slurm validation.
+  submission and cleanup with a fake `sbatch`.
+- Integration (`@pytest.mark.integration`, testbed only). All four fan-out tests in
+  `tests/test_slurm_chain_integration.py` passed on the Slurm v0.3.1 testbed on 2026-12-05.
+  The QAOA tests used Aer. See [Testing on the testbed](testing-on-the-testbed.md).
+  - The GHZ tests `test_job_example_array_fan_out` and
+    `test_job_example_array_failed_tasks_are_recorded` cover successful collection and verify that
+    the collector runs after worker failures, records them in the manifest, and exits non-zero.
+  - `test_job_array_fan_out` checks that all expected chunks finish, the collector reconstructs
+    the 4×4 grid, and the best point is near `(π/2, π/8)`.
+  - `test_collect_fails_when_chunk_statuses_are_missing` passes `--shots 0` so workers exit before
+    writing task statuses. It checks that the collector runs, exits non-zero, records the missing
+    chunk IDs in `not_done`, and leaves no `result.json`.
 
 ## Out of scope
 Locking the manifest, an attempt counter for requeued tasks, dynamic task generation, task
