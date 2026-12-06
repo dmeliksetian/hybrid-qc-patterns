@@ -119,7 +119,7 @@ chunk is re-run by resubmitting its task and then collect.
 
   - *Top candidate*: `bplsd-serial-minsum` - BP+LSD with `log_prob_ratios` for continuous soft-LLR decoding.
   - *Runner up*: `fusion_blossom` - exact MWPM with `dynamic_weights` for integer-scaled soft-LLR decoding.
-  - *Reproduction*
+  - *Reproducibility*
   ```
   git clone https://github.com/marcosj/QECathlon
   cd QECathlon
