@@ -68,10 +68,14 @@ All writes are atomic. Each chunk's seed is recorded, so a re-run of one chunk i
 ## Library surface (`hybrid_patterns`)
 - Existing: `RunDir.create`, `RunDir.stage(name, task=i)`, `RunDir.summarize`,
   `checkpoint.atomic_write_json`, `read_json`.
-- **Open: provenance.** Each chunk should record the decoder name and version, its settings, the
-  code and noise parameters and the seed. This needs the per-task provenance layout that
-  Pattern 2 also needs.
-- **Open: retries** are not needed for a simulator source; they matter only for a hardware source.
+- **Open: Provenance.** Each chunk should record the decoder name and version, its settings, the
+  code and noise parameters and the seed. Parallel Slurm array tasks must not call `provenance.record_stage`
+  concurrently on the shared `provenance.json`. Instead, each chunk/decode task `<i>` writes an
+  isolated per-task provenance file (`tasks/decode/<i>.provenance.json`). The single collect stage
+  merges all `tasks/decode/*.provenance.json` records into the run's `provenance.json`. 
+- **Open: Retries.** Not used for the simulator syndrome source (`AerSimulator`), which is local
+  and deterministic (failures should fail fast). `retry.with_backoff` wraps QPU job submission
+  and polling only on the optional real-hardware path.
 
 ## Backend selection
 `HYBRID_BACKEND`, a local simulator by default, credentials from the environment only (the same
@@ -91,14 +95,39 @@ chunk is re-run by resubmitting its task and then collect.
 
 ## Open
 - **Decoder.**
-  - Tested at `d=5, r=4, p=0.005` (SI1000), `5,000` shots.
-  - **Top candidate:** `fusion_blossom` - exact MWPM with native `dynamic_weights` for future soft-LLR decoding.
+  - *Candidates*
+  
+  | Library | Version |
+  |---|---|
+  | beliefmatching    | 0.2.0 |
+  | fusion_blossom    | 0.2.13 |
+  | ldpc              | 2.4.1 |
+  | mwpf              | 0.2.12 |
+  | PyMatching        | 2.4.0 |
+  | stimbposd         | 0.2.0 |
+  | tesseract_decoder | 0.1.1 |
 
-  | Decoder | Installs in CI | License | Speed | Measured LER | Dynamic reweighting |
-  |---|---|---|---|---|---|
-  | fusion_blossom | fusion-blossom 0.2.13 | MIT | 100 ms | 0.00060 | yes |
-  | BpLsdDecoder | ldpc 2.4.1 | MIT | 100 ms | 0.00060 | yes |
-  | PyMatching | pymatching 2.4.0 | Apache-2.0 | 5 ms | 0.00060 | no |
+  ![Decoder Speed vs. Accuracy Pareto Plot](pareto.svg)
+
+  - *Criteria*: dynamic reweighting > accuracy > speed
+  
+  | Decoder | Installs in CI | License | Throughput | Latency | LER | Dynamic reweighting |
+  |---|---|---|---|---|---|---|
+  | pymatching             | pymatching 2.4.0 | Apache-2.0 |   275,259 shots/s |    3.63 us/shot | LER=0.0029 | per shot |
+  | fusion_blossom         | fusion-blossom 0.2.13 | MIT |     9,734 shots/s |  102.74 us/shot | LER=0.0027 | `dynamic_weights` |
+  | bplsd-serial-minsum    | stimbposd 0.2.0 | MIT |     9,307 shots/s |  107.44 us/shot | LER=0.0030 | `log_prob_ratios` |
+
+  - *Top candidate*: `bplsd-serial-minsum` - BP+LSD with `log_prob_ratios` for continuous soft-LLR decoding.
+  - *Runner up*: `fusion_blossom` - exact MWPM with `dynamic_weights` for integer-scaled soft-LLR decoding.
+  - *Reproduction*
+  ```
+  git clone https://github.com/marcosj/QECathlon
+  cd QECathlon
+  pip install -e ".[all]"
+  python -m qecathlon --code repetition
+  python -m qecathlon --code repetition --aer -d 7 --p 0.01 --shots 32000
+  ls results
+  ```
 
 - **Syndrome source and format.**
   - **Simulator**: AerSimulator(method="stabilizer") with SI1000 noise and deterministic per-chunk seeds
@@ -106,11 +135,16 @@ chunk is re-run by resubmitting its task and then collect.
   - **Output format**: compressed .npz chunks.
     - **Schema**: detectors, observables, final_data, soft_llrs (optional).
     - **Chunk size:** `5,000` shots/chunk (10 chunks for `50,000` shots total; a few MB per chunk on disk/RAM).
-- **Hardware path**
-  - Dynamic repetition-code circuits (`measure` + `reset`) are supported in **Job** and **Batch** mode on Open Plan Heron and fake backends.
-  - `qrmi`'s `ExecutorSampler` is unverified, hardware remains optional.
-  - QPU execution for small `d`/`shots` fits within the 10 min Open Plan budget.
-- **Scope.** Repetition code only at first; surface code can be added later.
+- **Hardware path (unverified; optional extra).**
+  - Dynamic repetition-code circuits (`measure` + `reset`) are supported in **Job** and **Batch** mode on Open
+    Plan Heron and fake backends, according to API docs, but no hardware job has been executed for this pattern yet.
+  - *Verification steps*: Submit one small repetition-code circuit (e.g., `d=3, r=2, 100 shots`) in Job mode
+    (`Sampler(mode=backend)`) on an Open Plan Heron backend and record 
+    **backend name, job mode, date, and IBM Quantum job ID**
+    (expected to use only a few seconds of the ~10 min / 28-day Open Plan budget, as it takes seconds on CPU).
+  - `qrmi`'s `ExecutorSampler` is unverified, hardware remains optional. Searching
+    `grep -rn "ExecutorSampler\|executor_sampler" slurm-qiskit-cluster/shared/qrmi` returned no matches.
+- **Scope.** Repetition code only at first; surface code, up to distance 5, can be added later.
 
 ## Out of scope
 Real-time or low-latency decoding, full surface-code experiments, sessions, and claims about
