@@ -50,6 +50,26 @@ def _load_hamiltonian_module() -> Any:
     return module
 
 
+def _resolve_nelec(hamiltonian: Any, norb: int, ham_mod: Any) -> tuple[int, int]:
+    """
+    Resolve `(n_alpha, n_beta)` using a public helper if exposed, else validate directly.
+    """
+    public_validator = getattr(ham_mod, "validate_nelec", None)
+    if callable(public_validator):
+        n_a, n_b = public_validator(hamiltonian.nelec, norb)
+        return int(n_a), int(n_b)
+
+    nelec = hamiltonian.nelec
+    if not isinstance(nelec, tuple) or len(nelec) != 2:
+        raise ValueError(f"nelec must be a (n_alpha, n_beta) tuple, got {nelec!r}")
+    n_alpha, n_beta = int(nelec[0]), int(nelec[1])
+    if n_alpha < 0 or n_beta < 0 or n_alpha > norb or n_beta > norb:
+        raise ValueError(
+            f"Invalid electron counts {(n_alpha, n_beta)} for {norb} spatial orbitals"
+        )
+    return n_alpha, n_beta
+
+
 def _validate_counts(counts: dict[str, int], num_qubits: int) -> dict[str, int]:
     """
     Validate non-empty counts with valid bitstrings for `num_qubits`.
@@ -85,73 +105,31 @@ def _subspace_dimension(ci_strs: tuple[np.ndarray, np.ndarray]) -> int:
     return int(len(alpha_ci)) * int(len(beta_ci))
 
 
-def _occupancies_from_sci_state(
-    sci_state: Any,
+def _unpack_orbital_occupancies(
+    sci_result: Any,
     norb: int,
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """
-    Compute `(occ_alpha, occ_beta)` from `SCIState.amplitudes` if present.
+    Extract `(occ_alpha, occ_beta)` from `SCIResult.orbital_occupancies`.
     """
-    amplitudes = getattr(sci_state, "amplitudes", None)
-    if amplitudes is None:
+    raw_occ = getattr(sci_result, "orbital_occupancies", None)
+    if raw_occ is None:
         return None
 
-    amp = np.asarray(amplitudes, dtype=np.float64)
-    if amp.ndim != 2 or amp.shape[0] < norb or amp.shape[1] < norb:
+    if isinstance(raw_occ, tuple) and len(raw_occ) == 2:
+        occ_a = np.asarray(raw_occ[0], dtype=np.float64).reshape(-1)[:norb]
+        occ_b = np.asarray(raw_occ[1], dtype=np.float64).reshape(-1)[:norb]
+        if occ_a.size == norb and occ_b.size == norb:
+            return np.clip(occ_a, 0.0, 1.0), np.clip(occ_b, 0.0, 1.0)
         return None
 
-    weights = np.abs(amp) ** 2
-    total_w = float(np.sum(weights))
-    if total_w > 0.0:
-        weights = weights / total_w
-
-    # Alpha occupancy sums over beta axis (axis=1); beta sums over alpha axis (axis=0).
-    occ_a = np.clip(np.sum(weights[:norb, :], axis=1), 0.0, 1.0)
-    occ_b = np.clip(np.sum(weights[:, :norb], axis=0), 0.0, 1.0)
-    return occ_a, occ_b
-
-
-def _extract_sci_energy_and_occupancies(
-    sci_result: Any,
-    norb: int,
-    nelec: tuple[int, int],
-) -> tuple[float, tuple[np.ndarray, np.ndarray] | None]:
-    """
-    Return `(lowest_energy, (occ_alpha, occ_beta) | None)` from `sci_result`.
-    """
-    _ = nelec
-    if isinstance(sci_result, list):
-        if not sci_result:
-            raise RuntimeError("solve_sci_batch returned an empty list")
-        item = sci_result[0]
-    else:
-        item = sci_result
-
-    if isinstance(item, tuple):
-        energies = np.asarray(item[0], dtype=np.float64).reshape(-1)
-        if energies.size == 0:
-            raise RuntimeError("solve_sci_batch returned no energies")
-        return float(np.min(energies)), None
-
-    raw_energy = getattr(item, "energy", None)
-    if raw_energy is not None:
-        occ = _occupancies_from_sci_state(getattr(item, "sci_state", None), norb)
-        return float(np.asarray(raw_energy, dtype=np.float64).reshape(-1)[0]), occ
-
-    raw_energies = getattr(item, "sci_energies", None)
-    if raw_energies is None:
-        raw_energies = getattr(item, "energies", None)
-    if raw_energies is None and isinstance(item, dict):
-        raw_energies = item.get("energy", item.get("sci_energies", item.get("energies")))
-    if raw_energies is None:
-        raise RuntimeError(
-            f"Unable to extract energies from SCI result of type {type(item).__name__}"
+    occ_arr = np.asarray(raw_occ, dtype=np.float64)
+    if occ_arr.ndim == 2 and occ_arr.shape[0] >= 2 and occ_arr.shape[1] >= norb:
+        return (
+            np.clip(occ_arr[0, :norb], 0.0, 1.0),
+            np.clip(occ_arr[1, :norb], 0.0, 1.0),
         )
-
-    energies = np.asarray(raw_energies, dtype=np.float64).reshape(-1)
-    if energies.size == 0:
-        raise RuntimeError("solve_sci_batch returned no energies")
-    return float(np.min(energies)), None
+    return None
 
 
 def run_sqd_postprocess(
@@ -179,26 +157,46 @@ def run_sqd_postprocess(
 
     ham_mod = _load_hamiltonian_module()
     norb = int(hamiltonian.num_orbitals)
-    n_alpha, n_beta = ham_mod._validate_nelec(hamiltonian.nelec, norb)
+    n_alpha, n_beta = _resolve_nelec(hamiltonian, norb, ham_mod)
     num_qubits = int(hamiltonian.num_qubits)
 
     cleaned_counts = _validate_counts(counts, num_qubits)
     bitstring_array, prob_array = counts_to_arrays(cleaned_counts)
-    current_bitstrings = np.asarray(bitstring_array)
-    current_probs = np.asarray(prob_array, dtype=np.float64).reshape(-1)
+    raw_bitstrings = np.asarray(bitstring_array)
+    raw_probs = np.asarray(prob_array, dtype=np.float64).reshape(-1)
 
-    if current_bitstrings.ndim != 2 or current_bitstrings.shape[0] == 0:
+    if raw_bitstrings.ndim != 2 or raw_bitstrings.shape[0] == 0:
         raise ValueError("counts_to_arrays returned no bitstrings")
 
-    prob_sum = float(np.sum(current_probs))
-    current_probs = (
-        current_probs / prob_sum
-        if prob_sum > 0.0
+    raw_sum = float(np.sum(raw_probs))
+    raw_probs = (
+        raw_probs / raw_sum
+        if raw_sum > 0.0
         else np.full(
-            current_bitstrings.shape[0],
-            1.0 / current_bitstrings.shape[0],
+            raw_bitstrings.shape[0],
+            1.0 / raw_bitstrings.shape[0],
             dtype=np.float64,
         )
+    )
+
+    post_bs, post_probs = postselect_by_hamming_right_and_left(
+        raw_bitstrings,
+        raw_probs,
+        hamming_right=n_alpha,
+        hamming_left=n_beta,
+    )
+    post_bs = np.asarray(post_bs)
+    post_probs = np.asarray(post_probs, dtype=np.float64).reshape(-1)
+    if post_bs.ndim != 2 or post_bs.shape[0] == 0:
+        raise ValueError(
+            f"No bitstrings matched target Hamming weights {(n_alpha, n_beta)}"
+        )
+
+    post_sum = float(np.sum(post_probs))
+    base_probs = (
+        post_probs / post_sum
+        if post_sum > 0.0
+        else np.full(post_bs.shape[0], 1.0 / post_bs.shape[0], dtype=np.float64)
     )
 
     occupancies_alpha = np.full(norb, n_alpha / max(1, norb), dtype=np.float64)
@@ -211,11 +209,15 @@ def run_sqd_postprocess(
 
     for iteration in range(num_iterations):
         completed_iters = iteration + 1
-        if iteration > 0:
+
+        if iteration == 0:
+            pool_bs = post_bs
+            pool_probs = base_probs
+        else:
             rand_seed = None if seed is None else int(rng.integers(0, 2**31 - 1))
             recovered_bs, recovered_probs = recover_configurations(
-                current_bitstrings,
-                current_probs,
+                post_bs,
+                base_probs,
                 (occupancies_alpha, occupancies_beta),
                 n_alpha,
                 n_beta,
@@ -223,55 +225,48 @@ def run_sqd_postprocess(
             )
             recovered_bs = np.asarray(recovered_bs)
             if recovered_bs.ndim == 2 and recovered_bs.shape[0] > 0:
-                current_bitstrings = np.vstack([current_bitstrings, recovered_bs])
+                pool_bs = np.vstack([post_bs, recovered_bs])
                 rec_probs = np.asarray(recovered_probs, dtype=np.float64).reshape(-1)
                 if rec_probs.size == recovered_bs.shape[0]:
-                    current_probs = np.concatenate([current_probs, rec_probs])
+                    pool_probs = np.concatenate([base_probs, rec_probs])
                 else:
-                    current_probs = np.full(
-                        current_bitstrings.shape[0],
-                        1.0 / current_bitstrings.shape[0],
+                    pool_probs = np.full(
+                        pool_bs.shape[0],
+                        1.0 / pool_bs.shape[0],
                         dtype=np.float64,
                     )
-                total = float(np.sum(current_probs))
-                if total > 0.0:
-                    current_probs = current_probs / total
-
-        post_bs, post_probs = postselect_by_hamming_right_and_left(
-            current_bitstrings,
-            current_probs,
-            hamming_right=n_alpha,
-            hamming_left=n_beta,
-        )
-        post_bs = np.asarray(post_bs)
-        post_probs = np.asarray(post_probs, dtype=np.float64).reshape(-1)
-        if post_bs.ndim !=  2 or post_bs.shape[0] == 0:
-            batch = current_bitstrings[:1]
-        else:
-            post_sum = float(np.sum(post_probs))
-            norm_probs = (
-                post_probs / post_sum
-                if post_sum > 0.0
-                else np.full(
-                    post_bs.shape[0],
-                    1.0 / post_bs.shape[0],
-                    dtype=np.float64,
+                total = float(np.sum(pool_probs))
+                pool_probs = (
+                    pool_probs / total
+                    if total > 0.0
+                    else np.full(
+                        pool_bs.shape[0],
+                        1.0 / pool_bs.shape[0],
+                        dtype=np.float64,
+                    )
                 )
-            )
-            batches = subsample(
-                post_bs,
-                norm_probs,
-                samples_per_batch=min(samples_per_batch, post_bs.shape[0]),
-                num_batches=num_batches,
-                rand_seed=rng,
-            )
-            batch = np.asarray(batches[0]) if batches else post_bs[:1]
+            else:
+                pool_bs = post_bs
+                pool_probs = base_probs
+                
+        sub_seed = None if seed is None else int(rng.integers(0, 2**31 - 1))
+        batches = subsample(
+            pool_bs,
+            pool_probs,
+            samples_per_batch=min(samples_per_batch, post_bs.shape[0]),
+            num_batches=num_batches,
+            rand_seed=sub_seed,
+        )
+        batch_array = [np.asarray(b) for b in batches if np.asarray(b).ndim == 2 and \
+        np.asarray(b).shape[0] > 0]
+        if not batch_array:
+            batch_array = [pool_bs[:1]]
 
-        ci_strs = bitstring_matrix_to_ci_strs(batch, norb)
-        final_subspace_dim = _subspace_dimension(ci_strs)
+        ci_strs_list = [bitstring_matrix_to_ci_strs(b, norb) for b in batch_array]
+        final_subspace_dim = _subspace_dimension(ci_strs_list[-1])
 
         sci_results = solve_sci_batch(
-            [ci_strs],
+            ci_strs_list,
             hamiltonian.h1e,
             hamiltonian.h2e,
             norb,
@@ -281,17 +276,17 @@ def run_sqd_postprocess(
         if not sci_results:
             raise RuntimeError("solve_sci_batch returned no results")
 
-        top_result = sci_results[0]
-        energy = float(top_result.energy)
-        if energy < best_energy:
-            best_energy = energy
+        iter_best_occ: tuple[np.ndarray, np.ndarray] | None = None
+        for res in sci_results:
+            energy = float(res.energy)
+            if energy < best_energy:
+                best_energy = energy
+                iter_best_occ = _unpack_orbital_occupancies(res, norb)
+            elif iter_best_occ is None:
+                iter_best_occ = _unpack_orbital_occupancies(res, norb)
 
-        updated_occ = _occupancies_from_sci_state(
-            getattr(top_result, "sci_state", None),
-            norb,
-        )
-        if updated_occ is not None:
-            occupancies_alpha, occupancies_beta = updated_occ
+        if iter_best_occ is not None:
+            occupancies_alpha, occupancies_beta = iter_best_occ
 
     return SQDResult(
         energy=best_energy,
