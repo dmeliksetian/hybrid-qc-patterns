@@ -9,7 +9,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 from qiskit_addon_sqd.counts import counts_to_arrays
-from qiskit_addon_sqd.fermion import bitstring_matrix_to_ci_strs, solve_sci_batch
+from qiskit_addon_sqd.fermion import (
+    bitstring_matrix_to_ci_strs,
+    recover_configurations,
+    solve_sci_batch,
+)
 from qiskit_addon_sqd.subsampling import postselect_by_hamming_right_and_left
 
 SRC = Path(__file__).resolve().parents[3] / "patterns" / "01-sample-then-postprocess"
@@ -22,6 +26,7 @@ def _load_module(name: str, path: Path):
     sys.modules[name] = mod
     spec.loader.exec_module(mod)
     return mod
+
 
 hamiltonian_mod = _load_module("pattern01_hamiltonian", SRC / "hamiltonian.py")
 sampling_mod = _load_module("pattern01_sampling", SRC / "sampling.py")
@@ -48,7 +53,7 @@ def test_sqd_with_handmade_counts_respects_variational_bound():
         hamiltonian,
         num_iterations=2,
         samples_per_batch=16,
-        num_batches=1,
+        num_batches=2,
         seed=11,
     )
 
@@ -86,6 +91,41 @@ def test_orbital_occupancies_sum_to_electron_counts():
     occ_a, occ_b = sqd_mod._unpack_orbital_occupancies(sci_res, num_orbitals)
     assert np.isclose(np.sum(occ_a), nelec[0], atol=1e-6)
     assert np.isclose(np.sum(occ_b), nelec[1], atol=1e-6)
+
+
+def test_recovery_adds_configurations_on_noisy_six_orbital_sample():
+    num_orbitals = 6
+    nelec = (3, 3)
+    counts = sampling_mod.sample_siam_brickwork_counts(
+        num_orbitals=num_orbitals,
+        nelec=nelec,
+        num_layers=2,
+        shots=2000,
+        seed=23,
+        two_qubit_depolarizing_prob=0.02,
+    )
+    raw_bs, raw_probs = counts_to_arrays(counts)
+    raw_probs = raw_probs / np.sum(raw_probs)
+
+    post_bs, _ = postselect_by_hamming_right_and_left(
+        raw_bs, raw_probs, hamming_right=nelec[0], hamming_left=nelec[1]
+    )
+    post_set = {row.tobytes() for row in np.asarray(post_bs)}
+
+    occ = np.full(num_orbitals, 0.5, dtype=np.float64)
+    recovered_bs, _ = recover_configurations(
+        raw_bs, raw_probs, (occ, occ), nelec[0], nelec[1], rand_seed=23
+    )
+    recovered_post_bs, _ = postselect_by_hamming_right_and_left(
+        np.asarray(recovered_bs),
+        np.full(np.asarray(recovered_bs).shape[0], 1.0 / np.asarray(recovered_bs).shape[0]),
+        hamming_right=nelec[0],
+        hamming_left=nelec[1],
+    )
+    new_configs = [
+        row for row in np.asarray(recovered_post_bs) if row.tobytes() not in post_set
+    ]
+    assert len(new_configs) > 0
 
 
 def test_sqd_six_orbital_siam_configuration_recovery():
