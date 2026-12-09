@@ -11,7 +11,6 @@ import pytest
 from qiskit_addon_sqd.counts import counts_to_arrays
 from qiskit_addon_sqd.fermion import (
     bitstring_matrix_to_ci_strs,
-    recover_configurations,
     solve_sci_batch,
 )
 from qiskit_addon_sqd.subsampling import postselect_by_hamming_right_and_left
@@ -93,9 +92,13 @@ def test_orbital_occupancies_sum_to_electron_counts():
     assert np.isclose(np.sum(occ_b), nelec[1], atol=1e-6)
 
 
-def test_recovery_adds_configurations_on_noisy_six_orbital_sample():
+def test_recovery_expands_postselected_pool_in_run_sqd_postprocess(monkeypatch):
     num_orbitals = 6
     nelec = (3, 3)
+    hamiltonian, exact_energy = hamiltonian_mod.get_siam_hamiltonian_and_energy(
+        num_orbitals,
+        nelec=nelec,
+    )
     counts = sampling_mod.sample_siam_brickwork_counts(
         num_orbitals=num_orbitals,
         nelec=nelec,
@@ -104,28 +107,114 @@ def test_recovery_adds_configurations_on_noisy_six_orbital_sample():
         seed=23,
         two_qubit_depolarizing_prob=0.02,
     )
-    raw_bs, raw_probs = counts_to_arrays(counts)
-    raw_probs = raw_probs / np.sum(raw_probs)
 
-    post_bs, _ = postselect_by_hamming_right_and_left(
-        raw_bs, raw_probs, hamming_right=nelec[0], hamming_left=nelec[1]
-    )
-    post_set = {row.tobytes() for row in np.asarray(post_bs)}
+    observed_post_sizes: list[int] = []
+    orig_postselect = sqd_mod.postselect_by_hamming_right_and_left
 
-    occ = np.full(num_orbitals, 0.5, dtype=np.float64)
-    recovered_bs, _ = recover_configurations(
-        raw_bs, raw_probs, (occ, occ), nelec[0], nelec[1], rand_seed=23
+    def _spy_postselect(*args, **kwargs):
+        out_bs, out_probs = orig_postselect(*args, **kwargs)
+        observed_post_sizes.append(int(np.asarray(out_bs).shape[0]))
+        return out_bs, out_probs
+
+    monkeypatch.setattr(sqd_mod, "postselect_by_hamming_right_and_left", _spy_postselect)
+
+    result = sqd_mod.run_sqd_postprocess(
+        counts,
+        hamiltonian,
+        num_iterations=2,
+        samples_per_batch=32,
+        num_batches=1,
+        seed=23,
     )
-    recovered_post_bs, _ = postselect_by_hamming_right_and_left(
-        np.asarray(recovered_bs),
-        np.full(np.asarray(recovered_bs).shape[0], 1.0 / np.asarray(recovered_bs).shape[0]),
-        hamming_right=nelec[0],
-        hamming_left=nelec[1],
+
+    assert len(observed_post_sizes) == 2
+    assert observed_post_sizes[1] > observed_post_sizes[0]
+    assert np.isfinite(result.energy)
+    assert result.energy >= exact_energy - 1e-9
+
+
+def test_recovery_pool_has_no_duplicated_raw_samples(monkeypatch):
+    num_orbitals = 6
+    nelec = (3, 3)
+    hamiltonian, _ = hamiltonian_mod.get_siam_hamiltonian_and_energy(
+        num_orbitals,
+        nelec=nelec,
     )
-    new_configs = [
-        row for row in np.asarray(recovered_post_bs) if row.tobytes() not in post_set
-    ]
-    assert len(new_configs) > 0
+    counts = sampling_mod.sample_siam_brickwork_counts(
+        num_orbitals=num_orbitals,
+        nelec=nelec,
+        num_layers=2,
+        shots=512,
+        seed=23,
+        two_qubit_depolarizing_prob=0.02,
+    )
+
+    seen_candidates: list[np.ndarray] = []
+    orig_postselect = sqd_mod.postselect_by_hamming_right_and_left
+
+    def _spy_postselect(bs, probs, **kwargs):
+        seen_candidates.append(np.asarray(bs))
+        return orig_postselect(bs, probs, **kwargs)
+
+    monkeypatch.setattr(sqd_mod, "postselect_by_hamming_right_and_left", _spy_postselect)
+
+    sqd_mod.run_sqd_postprocess(
+        counts,
+        hamiltonian,
+        num_iterations=2,
+        samples_per_batch=32,
+        num_batches=1,
+        seed=23,
+    )
+
+    assert len(seen_candidates) == 2
+    iter2_candidates = seen_candidates[1]
+    unique_rows = np.unique(iter2_candidates, axis=0)
+    assert unique_rows.shape[0] == iter2_candidates.shape[0]
+
+
+def test_num_batches_evaluates_all_batches_and_tracks_best_subspace(monkeypatch):
+    num_orbitals = 2
+    nelec = (1, 1)
+    hamiltonian, _ = hamiltonian_mod.get_siam_hamiltonian_and_energy(
+        num_orbitals,
+        nelec=nelec,
+    )
+    handmade_counts = {
+        "0101": 60,
+        "1010": 40,
+        "0110": 30,
+        "1001": 20,
+    }
+
+    batch_counts_seen: list[int] = []
+    orig_solve = sqd_mod.solve_sci_batch
+
+    def _spy_solve(ci_strs_list, *args, **kwargs):
+        batch_counts_seen.append(len(ci_strs_list))
+        return orig_solve(ci_strs_list, *args, **kwargs)
+
+    monkeypatch.setattr(sqd_mod, "solve_sci_batch", _spy_solve)
+
+    result = sqd_mod.run_sqd_postprocess(
+        handmade_counts,
+        hamiltonian,
+        num_iterations=1,
+        samples_per_batch=2,
+        num_batches=3,
+        seed=5,
+    )
+
+    assert batch_counts_seen == [3]
+    assert result.subspace_dim >= 1
+
+
+def test_unpack_orbital_occupancies_rejects_mismatched_shapes():
+    class _BadSCIResult:
+        orbital_occupancies = (np.array([0.5, 0.5, 0.0]), np.array([0.5, 0.5]))
+
+    with pytest.raises(ValueError, match="Expected orbital_occupancies"):
+        sqd_mod._unpack_orbital_occupancies(_BadSCIResult(), norb=2)
 
 
 def test_sqd_six_orbital_siam_configuration_recovery():

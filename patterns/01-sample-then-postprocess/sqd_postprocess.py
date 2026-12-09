@@ -96,20 +96,15 @@ def _unpack_orbital_occupancies(
     if raw_occ is None:
         return None
 
-    if isinstance(raw_occ, tuple) and len(raw_occ) == 2:
-        occ_a = np.asarray(raw_occ[0], dtype=np.float64).reshape(-1)[:norb]
-        occ_b = np.asarray(raw_occ[1], dtype=np.float64).reshape(-1)[:norb]
-        if occ_a.size == norb and occ_b.size == norb:
-            return np.clip(occ_a, 0.0, 1.0), np.clip(occ_b, 0.0, 1.0)
-        return None
-
-    occ_arr = np.asarray(raw_occ, dtype=np.float64)
-    if occ_arr.ndim == 2 and occ_arr.shape[0] >= 2 and occ_arr.shape[1] >= norb:
-        return (
-            np.clip(occ_arr[0, :norb], 0.0, 1.0),
-            np.clip(occ_arr[1, :norb], 0.0, 1.0),
+    occ_a_raw, occ_b_raw = raw_occ
+    occ_a = np.asarray(occ_a_raw, dtype=np.float64)
+    occ_b = np.asarray(occ_b_raw, dtype=np.float64)
+    if occ_a.shape != (norb,) or occ_b.shape != (norb,):
+        raise ValueError(
+            f"Expected orbital_occupancies with shapes {(norb,)}, "
+            f"got {occ_a.shape} and {occ_b.shape}"
         )
-    return None
+    return occ_a, occ_b
 
 
 def _normalize_probs(probs: np.ndarray, size: int) -> np.ndarray:
@@ -186,17 +181,10 @@ def run_sqd_postprocess(
             )
             recovered_bs = np.asarray(recovered_bs)
             if recovered_bs.ndim == 2 and recovered_bs.shape[0] > 0:
-                candidate_bs = np.vstack([raw_bitstrings, recovered_bs])
-                rec_probs = np.asarray(recovered_probs, dtype=np.float64).reshape(-1)
-                if rec_probs.size == recovered_bs.shape[0]:
-                    combined = np.concatenate([raw_probs, rec_probs])
-                else:
-                    combined = np.full(
-                        candidate_bs.shape[0],
-                        1.0 / candidate_bs.shape[0],
-                        dtype=np.float64,
-                    )
-                candidate_probs = _normalize_probs(combined, candidate_bs.shape[0])
+                candidate_bs = recovered_bs
+                candidate_probs = _normalize_probs(
+                    recovered_probs, candidate_bs.shape[0]
+                )
             else:
                 candidate_bs = raw_bitstrings
                 candidate_probs = raw_probs
