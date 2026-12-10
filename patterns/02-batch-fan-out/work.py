@@ -16,6 +16,7 @@ from qiskit_ibm_runtime.executor_estimator import Estimator
 from qiskit_ibm_runtime.fake_provider import FakeManilaV2
 
 from hybrid_patterns.checkpoint import atomic_write_json, read_json
+from hybrid_patterns.provenance import record_task_provenance
 from hybrid_patterns.rundir import RunDir
 
 STAGE = "chunk"
@@ -49,43 +50,64 @@ def main(argv=None):
 
     run = RunDir(args.run_dir)
     with run.stage(STAGE, task=task):  # status goes to tasks/chunk/<task>.json
-        grid = read_json(run.path / "grid.json")
-        chunk_size = grid["chunk_size"]
+        # Clear any prior tasks/chunk/<task>.provenance.json on retry so a stale
+        # record cannot survive if this attempt exits early.
+        run.task_path(STAGE, task).with_suffix(".provenance.json").unlink(missing_ok=True)
+        try:
+            grid = read_json(run.path / "grid.json")
+            chunk_size = grid["chunk_size"]
 
-        if type(chunk_size) is not int or chunk_size <= 0:
-            raise ValueError("grid.json chunk_size must be a positive integer")
+            if type(chunk_size) is not int or chunk_size <= 0:
+                raise ValueError("grid.json chunk_size must be a positive integer")
 
-        start = task * chunk_size
-        points = grid["points"][start : start + chunk_size]
+            start = task * chunk_size
+            points = grid["points"][start : start + chunk_size]
 
-        if not points:
-            raise ValueError(f"grid.json has no points for task {task}")
+            if not points:
+                raise ValueError(f"grid.json has no points for task {task}")
 
-        backend = AerSimulator.from_backend(FakeManilaV2(), seed_simulator=42)
-        pass_manager = generate_preset_pass_manager(backend=backend, seed_transpiler=42)
+            backend = AerSimulator.from_backend(FakeManilaV2(), seed_simulator=42)
+            pass_manager = generate_preset_pass_manager(backend=backend, seed_transpiler=42)
 
-        qc = pass_manager.run(qaoa_max_cut())
+            qc = pass_manager.run(qaoa_max_cut())
 
-        # Minimize the negative expected cut, (ZZ - II) / 2.
-        objective = SparsePauliOp.from_list([("ZZ", 0.5), ("II", -0.5)])
-        objective = objective.apply_layout(qc.layout)
+            # Minimize the negative expected cut, (ZZ - II) / 2.
+            objective = SparsePauliOp.from_list([("ZZ", 0.5), ("II", -0.5)])
+            objective = objective.apply_layout(qc.layout)
 
-        # Grid points are stored in gamma, beta order.
-        parameter_values = {("gamma", "beta"): points}
-        estimator = Estimator(mode=backend, options={"default_shots": args.shots})
-        objectives = estimator.run([(qc, objective, parameter_values)]).result()[0].data.evs
+            # Grid points are stored in gamma, beta order.
+            parameter_values = {("gamma", "beta"): points}
+            estimator = Estimator(mode=backend, options={"default_shots": args.shots})
+            objectives = estimator.run([(qc, objective, parameter_values)]).result()[0].data.evs
 
-        atomic_write_json(
-            run.path / "out" / f"{task}.json",
-            {
-                "task": task,
-                "shots": args.shots,
-                "points": [
-                    {"gamma": gamma, "beta": beta, "objective": float(value)}
-                    for (gamma, beta), value in zip(points, objectives, strict=True)
-                ],
-            },
-        )
+            atomic_write_json(
+                run.path / "out" / f"{task}.json",
+                {
+                    "task": task,
+                    "shots": args.shots,
+                    "points": [
+                        {"gamma": gamma, "beta": beta, "objective": float(value)}
+                        for (gamma, beta), value in zip(points, objectives, strict=True)
+                    ],
+                },
+            )
+            record_task_provenance(
+                run.provenance_path,
+                STAGE,
+                task,
+                status="done",
+                backend=backend.name,
+                shots=args.shots,
+            )
+        except BaseException as exc:
+            record_task_provenance(
+                run.provenance_path,
+                STAGE,
+                task,
+                status="failed",
+                error_message=type(exc).__name__,
+            )
+            raise
 
 
 if __name__ == "__main__":

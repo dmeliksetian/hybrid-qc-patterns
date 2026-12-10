@@ -185,10 +185,10 @@ class RunDir:
         return {p.stem: read_json(p) for p in sorted(directory.glob("*.json"))}
 
     def summarize(self, stage, expected, **info):
-        """Fold the per-task files of ``stage`` into one manifest entry.
+        """Summarize task statuses and merge available provenance for completed tasks.
 
-        Call this once, from the stage that runs after the array (for example under
-        ``--dependency=afterany:<array job>``), so the manifest has a single writer.
+        Call this after the array (for example under ``--dependency=afterany:<array job>``).
+        Serialize calls with other writers to ``manifest.json`` and ``provenance.json``.
         ``expected`` is the number of tasks (ids ``0..expected-1``) or an iterable of the
         expected task ids (for ``--array=1-10`` or sparse ids). A task with no file counts
         as missing, never as done, since a task cancelled while pending writes nothing.
@@ -200,22 +200,40 @@ class RunDir:
         ids = [str(i) for i in (range(expected) if isinstance(expected, int) else expected)]
         counts = {"total": len(ids), "done": 0, "failed": 0, "running": 0, "missing": 0}
         not_done = []
+        task_provenance = {}
         for task_id in ids:
             # Read each expected file directly: a directory listing can lag on a shared mount.
+            status_path = self.task_path(stage, task_id)
             try:
-                entry = read_json(self.task_path(stage, task_id))
+                entry = read_json(status_path)
             except FileNotFoundError:
                 entry = None
             if entry is None:
                 counts["missing"] += 1
             elif entry["status"] == "done":
                 counts["done"] += 1
+                task_id = status_path.stem
+                record_path = status_path.with_suffix(".provenance.json")
+                try:
+                    task_provenance[task_id] = read_json(record_path)
+                except FileNotFoundError:
+                    pass
                 continue
             elif entry["status"] == "failed":
                 counts["failed"] += 1
             else:  # pending or running: it did not finish
                 counts["running"] += 1
             not_done.append(task_id)
+
+        try:
+            provenance = read_json(self.provenance_path)
+        except FileNotFoundError:
+            provenance = {}
+        stage_provenance = provenance.setdefault(stage, {})
+        if len(task_provenance) > 0 or "tasks" in stage_provenance:
+            stage_provenance["tasks"] = task_provenance
+            atomic_write_json(self.provenance_path, provenance)
+
         if not_done:
             self.mark(stage, "failed", tasks=counts, not_done=not_done, **info)
             raise RuntimeError(

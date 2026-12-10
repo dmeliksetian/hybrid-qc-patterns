@@ -48,11 +48,9 @@ made of ASCII digits qualify. This includes `3.json` and excludes
 ## Failures and retries
 
 When the worker handles a task failure, it writes to the same per-task path
-with `status: "failed"` before marking the task failed. It includes an optional
-`error_message` with a short, sanitized description when one is available.
-Keeping the error alongside the execution environment lets someone debugging
-the failure use the task ID to see what went wrong and compare the environment
-with those of completed tasks.
+with `status: "failed"` before marking the task failed. It records only the
+exception class name in `error_message`, using `type(exc).__name__`. The task
+status file already contains the full error.
 
 At the start of a retry, clear the previous provenance file for that task ID
 so it cannot be mistaken for the current attempt's record if the worker exits
@@ -80,9 +78,9 @@ in the manifest and raise as today.
   provenance. Verify that every task counts as complete and the collector
   skips creating `provenance.json`.
 - After a successful task fails on retry, verify that its per-task record says
-  `failed` and includes the error message when available. Run `summarize` again
-  and verify that the merged map omits that task. If it was the only task, the
-  map should be `{}`.
+  `failed` and that `error_message` contains only the exception class name. Run
+  `summarize` again and verify that the merged map omits that task. If it was
+  the only task, the map should be `{}`.
 - Check that failed and missing tasks still make `summarize` raise, that the
   merged file includes available records for completed tasks on partial
   failure, and that `RunDir.tasks()` lists only status files.
