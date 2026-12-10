@@ -28,9 +28,21 @@ def test_gen_rep_code_structure():
     assert ops["id"] == 20
     assert ops["reset"] == 16
     assert ops["measure"] == 21
+    assert ops["delay"] == 8
+
+def test_si1000_noise():
+    assert generate._si1000_noise(0.0)
+    nm = generate._si1000_noise(p=0.005)
+    for inst in "cx", "delay", "id", "measure", "reset":
+        assert inst in nm.noise_instructions
 
 
 @pytest.mark.parametrize(("d", "r"), [(1, 2), (3, 0)])
 def test_gen_rep_code_rejects_invalid_params(d, r):
     with pytest.raises(ValueError):
         generate._gen_rep_code(d, r)
+
+@pytest.mark.parametrize("p", [-0.01, 0.3])
+def test_si1000_noise_rejects_invalid_params(p):
+    with pytest.raises(ValueError):
+        generate._si1000_noise(p)

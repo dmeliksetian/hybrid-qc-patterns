@@ -1,4 +1,5 @@
 from qiskit import ClassicalRegister, QuantumCircuit, QuantumRegister
+from qiskit_aer.noise import NoiseModel, depolarizing_error, pauli_error
 
 
 def _gen_rep_code(d: int, r: int) -> QuantumCircuit:
@@ -16,8 +17,10 @@ def _gen_rep_code(d: int, r: int) -> QuantumCircuit:
 
     for rnd in range(r):
         # Stabilizers
+        qc.delay(1, data[d-1])
         for i in range(d - 1):
             qc.cx(data[i], ancillae[i])
+        qc.delay(1, data[0])
         for i in range(d - 1):
             qc.cx(data[i + 1], ancillae[i])
 
@@ -29,3 +32,35 @@ def _gen_rep_code(d: int, r: int) -> QuantumCircuit:
 
     qc.measure(data, readout)
     return qc
+
+
+def _gen_noise(
+        p_gate1: float, p_gate2: float,
+        p_reset: float, p_meas: float, 
+        p_idle_gate: float, p_idle_meas: float
+) -> NoiseModel:
+    for p in (p_gate1, p_gate2, p_reset, p_meas, p_idle_gate, p_idle_meas):
+        if p < 0 or p > 1:
+            raise ValueError(f"Noise level p must be [0, 1], got {p}")
+
+    error_gate1 = depolarizing_error(p_gate1, 1)
+    error_gate2 = depolarizing_error(p_gate2, 2)
+    error_reset = pauli_error([('X', p_reset), ('I', 1 - p_reset)])
+    error_meas = pauli_error([('X', p_meas), ('I', 1 - p_meas)])
+    error_idle_gate = depolarizing_error(p_idle_gate, 1)
+    error_idle_meas = depolarizing_error(p_idle_meas, 1)
+
+    noise_model = NoiseModel()
+    noise_model.add_all_qubit_quantum_error(error_gate1, ["x"])
+    noise_model.add_all_qubit_quantum_error(error_gate2, ["cx"])
+    noise_model.add_all_qubit_quantum_error(error_reset, ["reset"])
+    noise_model.add_all_qubit_quantum_error(error_meas, ["measure"])
+    noise_model.add_all_qubit_quantum_error(error_idle_gate, ["delay"])
+    noise_model.add_all_qubit_quantum_error(error_idle_meas, ["id"])
+
+    return noise_model
+
+def _si1000_noise(p: float) -> NoiseModel:
+    if p < 0 or p > 0.2:
+        raise ValueError(f"Noise level p must be [0, 0.2], got {p}")
+    return _gen_noise(p/10, p, 2*p, 5*p, p/10, 2*p)
