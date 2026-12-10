@@ -41,7 +41,7 @@ def fci_dimension(num_orbitals: int, nelec: tuple[int, int] | None = None) -> in
     return math.comb(num_orbitals, n_alpha) * math.comb(num_orbitals, n_beta)
 
 
-def _validate_nelec(nelec: tuple[int, int], num_orbitals: int) -> tuple[int, int]:
+def validate_nelec(nelec: tuple[int, int], num_orbitals: int) -> tuple[int, int]:
     """
     Return validated `(n_alpha, n_beta)` electron counts within `[0, num_orbitals]`.
     """
@@ -299,7 +299,7 @@ def get_siam_hamiltonian_and_energy(
     resolved_nelec = (
         (num_orbitals // 2, num_orbitals // 2) 
         if nelec is None 
-        else _validate_nelec(nelec, num_orbitals)
+        else validate_nelec(nelec, num_orbitals)
     )
     h1e, h2e = build_siam_integrals(
         num_orbitals,
