@@ -150,6 +150,45 @@ def _spawn_tasks(run, stage, ids, body):
     return [p.wait(timeout=60) for p in procs]
 
 
+def _spawn_synchronized_tasks(run, stage, ids, body):
+    code = (
+        "import sys\n"
+        "from hybrid_patterns import provenance\n"
+        "from hybrid_patterns.rundir import RunDir\n"
+        "run, task = RunDir(sys.argv[1]), sys.argv[2]\n"
+        "print('ready', flush=True)\n"
+        "assert sys.stdin.readline().strip() == 'go'\n"
+        f"with run.stage({stage!r}, task=task):\n"
+        f"    {body}\n"
+    )
+    procs = [
+        subprocess.Popen(
+            [sys.executable, "-c", code, str(run.path), str(i)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        for i in ids
+    ]
+    try:
+        for proc in procs:
+            assert proc.stdout.readline().strip() == "ready"
+        for proc in procs:
+            proc.stdin.write("go\n")
+            proc.stdin.flush()
+            proc.stdin.close()
+        return [proc.wait(timeout=60) for proc in procs]
+    finally:
+        for proc in procs:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=10)
+            if not proc.stdin.closed:
+                proc.stdin.close()
+            if not proc.stdout.closed:
+                proc.stdout.close()
+
+
 def test_parallel_tasks_lose_no_updates(tmp_path):
     run = RunDir.create(tmp_path, ["fan"], run_id="r4")
     before = run.manifest_path.read_text()
@@ -158,6 +197,39 @@ def test_parallel_tasks_lose_no_updates(tmp_path):
     assert sorted(tasks, key=int) == [str(i) for i in range(24)]
     assert {t["status"] for t in tasks.values()} == {"done"}
     assert run.manifest_path.read_text() == before  # array tasks never touch the manifest
+
+
+def test_parallel_task_provenance_loses_no_updates(tmp_path):
+    run = RunDir.create(tmp_path, ["prepare", "fan"])
+    prepare_before = provenance.record_stage(run.provenance_path, "prepare")
+    provenance.record_stage(run.provenance_path, "fan", array_note="keep")
+    before = run.provenance_path.read_text()
+
+    task_ids = [str(i) for i in range(6)] + ["007"] + [str(i) for i in range(10, 27)]
+    body = (
+        "provenance.record_task_provenance("
+        "run.provenance_path, 'fan', task, status='done', marker=f'marker-{int(task)}')"
+    )
+    assert _spawn_synchronized_tasks(run, "fan", task_ids, body) == [0] * len(task_ids)
+    assert run.provenance_path.read_text() == before  # array tasks never touch provenance.json
+
+    counts = run.summarize("fan", expected=task_ids)
+    assert counts == {
+        "total": len(task_ids),
+        "done": len(task_ids),
+        "failed": 0,
+        "running": 0,
+        "missing": 0,
+    }
+
+    data = read_json(run.provenance_path)
+    assert data["prepare"] == prepare_before
+    assert data["fan"]["array_note"] == "keep"
+    merged_tasks = data["fan"]["tasks"]
+    assert "007" not in merged_tasks
+    expected_markers = {str(int(task_id)): f"marker-{int(task_id)}" for task_id in task_ids}
+    assert {task_id: rec["marker"] for task_id, rec in merged_tasks.items()} == expected_markers
+    assert {rec["status"] for rec in merged_tasks.values()} == {"done"}
 
 
 @needs_posix
@@ -191,6 +263,16 @@ def test_summarize_done(tmp_path):
     assert entry["status"] == "done" and entry["tasks"] == counts
 
 
+def test_summarize_without_task_provenance_skips_creating_file(tmp_path):
+    run = RunDir.create(tmp_path, ["fan"])
+    for i in range(3):
+        run.mark_task("fan", i, "done")
+    counts = run.summarize("fan", expected=3)
+    assert counts == {"total": 3, "done": 3, "failed": 0, "running": 0, "missing": 0}
+    assert run.manifest()["stages"]["fan"]["status"] == "done"
+    assert not run.provenance_path.exists()
+
+
 def test_summarize_fails_on_failed_running_and_missing(tmp_path):
     run = RunDir.create(tmp_path, ["fan"], run_id="r7")
     run.mark_task("fan", 0, "done")
@@ -201,6 +283,67 @@ def test_summarize_fails_on_failed_running_and_missing(tmp_path):
     entry = run.manifest()["stages"]["fan"]
     assert entry["status"] == "failed" and entry["not_done"] == ["1", "2", "3"]
     assert entry["tasks"] == {"total": 4, "done": 1, "failed": 1, "running": 1, "missing": 1}
+
+
+def test_summarize_partial_failure_merges_completed_and_tasks_ignores_provenance(tmp_path):
+    run = RunDir.create(tmp_path, ["fan"])
+    provenance.record_task_provenance(run.provenance_path, "fan", 0, status="done", marker="ok")
+    run.mark_task("fan", 0, "done")
+    provenance.record_task_provenance(
+        run.provenance_path, "fan", 1, status="failed", error_message="ValueError"
+    )
+    run.mark_task("fan", 1, "failed", error="ValueError")
+    # Task 2 is missing (neither status nor provenance file).
+
+    tasks = run.tasks("fan")
+    assert set(tasks) == {"0", "1"}
+    assert tasks["0"]["status"] == "done"
+    assert tasks["1"]["status"] == "failed"
+
+    with pytest.raises(RuntimeError, match="2 of 3"):
+        run.summarize("fan", expected=3)
+
+    entry = run.manifest()["stages"]["fan"]
+    assert entry["status"] == "failed"
+    assert entry["not_done"] == ["1", "2"]
+    assert entry["tasks"] == {"total": 3, "done": 1, "failed": 1, "running": 0, "missing": 1}
+
+    merged = read_json(run.provenance_path)["fan"]["tasks"]
+    assert set(merged) == {"0"}
+    assert merged["0"]["marker"] == "ok"
+
+    failed_record = read_json(run.task_path("fan", 1).with_suffix(".provenance.json"))
+    assert failed_record["status"] == "failed"
+    assert failed_record["error_message"] == "ValueError"
+
+
+def test_summarize_retry_failure_clears_merged_task_map(tmp_path):
+    run = RunDir.create(tmp_path, ["prepare", "fan"])
+    prepare_before = provenance.record_stage(run.provenance_path, "prepare")
+    provenance.record_stage(run.provenance_path, "fan", array_note="keep")
+
+    provenance.record_task_provenance(run.provenance_path, "fan", 0, status="done")
+    run.mark_task("fan", 0, "done")
+    run.summarize("fan", expected=1)
+    assert set(read_json(run.provenance_path)["fan"]["tasks"]) == {"0"}
+
+    # Task 0 fails on retry and overwrites both its provenance and status files.
+    provenance.record_task_provenance(
+        run.provenance_path, "fan", 0, status="failed", error_message="RuntimeError"
+    )
+    run.mark_task("fan", 0, "failed", error="RuntimeError")
+
+    with pytest.raises(RuntimeError, match="1 of 1"):
+        run.summarize("fan", expected=1)
+
+    data = read_json(run.provenance_path)
+    assert data["prepare"] == prepare_before
+    assert data["fan"]["array_note"] == "keep"
+    assert data["fan"]["tasks"] == {}
+
+    failed_record = read_json(run.task_path("fan", 0).with_suffix(".provenance.json"))
+    assert failed_record["status"] == "failed"
+    assert failed_record["error_message"] == "RuntimeError"
 
 
 def test_summarize_accepts_explicit_ids(tmp_path):

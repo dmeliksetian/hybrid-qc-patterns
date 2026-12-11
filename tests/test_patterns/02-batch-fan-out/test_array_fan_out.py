@@ -29,10 +29,12 @@ def test_local_fan_out_then_collect(tmp_path):
     run_dirs = list(root.iterdir())
     assert len(run_dirs) == 1
     run = RunDir(run_dirs[0])
+
     stages = run.manifest()["stages"]
     assert stages["chunk"]["status"] == "done"
     assert stages["chunk"]["tasks"]["done"] == 4
     assert stages["collect"]["status"] == "done"
+
     result = read_json(run.result_path)
     grid = read_json(run.path / "grid.json")
     rows, columns = grid["shape"]
@@ -42,6 +44,16 @@ def test_local_fan_out_then_collect(tmp_path):
     assert angles == grid["points"]
     best = result["best_point"]
     assert (best["gamma"], best["beta"]) == pytest.approx((pi / 2, pi / 8))
+
+    task_provenance = read_json(run.provenance_path)["chunk"]["tasks"]
+    assert set(task_provenance) == {"0", "1", "2", "3"}
+    for task_id, record in task_provenance.items():
+        assert record["status"] == "done"
+        assert record["shots"] == 512
+        assert record["backend"] == "aer_simulator_from(fake_manila)"
+        assert record == read_json(
+            run.task_path("chunk", task_id).with_suffix(".provenance.json")
+        )
 
 
 def test_collect_rejects_too_few_points_for_grid_shape(tmp_path, capfd):
@@ -116,13 +128,59 @@ def test_collect_runs_after_failed_task_and_records_failure(tmp_path):
 
     _run("work.py", "--run-dir", run.path, "--task", 0, "--shots", 8).check_returncode()
     # Task 1 has no grid points, so the worker records it as failed.
-    _run("work.py", "--run-dir", run.path, "--task", 1, "--shots", 8)
+    failed = _run("work.py", "--run-dir", run.path, "--task", 1, "--shots", 8)
     collect = _run("collect.py", "--run-dir", run.path, "--num-tasks", 2)
 
     chunk = run.manifest()["stages"]["chunk"]
+    assert failed.returncode != 0
     assert collect.returncode != 0
     assert chunk["not_done"] == ["1"]
     assert chunk["tasks"]["failed"] == 1
+
+    task_provenance = read_json(run.provenance_path)["chunk"]["tasks"]
+    assert set(task_provenance) == {"0"}
+    assert task_provenance["0"]["status"] == "done"
+    assert task_provenance["0"] == read_json(
+        run.task_path("chunk", 0).with_suffix(".provenance.json")
+    )
+
+    failed_provenance = read_json(run.task_path("chunk", 1).with_suffix(".provenance.json"))
+    assert failed_provenance["status"] == "failed"
+    assert failed_provenance["error_message"] == "ValueError"
+
+
+def test_retry_failure_replaces_task_provenance_and_clears_merged_map(tmp_path):
+    run = RunDir.create(tmp_path, ["chunk", "collect"])
+    atomic_write_json(
+        run.path / "grid.json",
+        {"shape": [1, 1], "chunk_size": 1, "points": [[0.0, 0.0]]},
+    )
+
+    _run("work.py", "--run-dir", run.path, "--task", 0, "--shots", 8).check_returncode()
+    _run("collect.py", "--run-dir", run.path, "--num-tasks", 1).check_returncode()
+
+    provenance_path = run.task_path("chunk", 0).with_suffix(".provenance.json")
+    first_record = read_json(provenance_path)
+    assert first_record["status"] == "done"
+    assert read_json(run.provenance_path)["chunk"]["tasks"] == {"0": first_record}
+
+    # Retry task 0 with no grid points so it fails with ValueError.
+    atomic_write_json(
+        run.path / "grid.json",
+        {"shape": [1, 1], "chunk_size": 1, "points": []},
+    )
+    retry = _run("work.py", "--run-dir", run.path, "--task", 0, "--shots", 8)
+    collect = _run("collect.py", "--run-dir", run.path, "--num-tasks", 1)
+
+    assert retry.returncode != 0
+    assert collect.returncode != 0
+
+    failed_record = read_json(provenance_path)
+    assert failed_record["status"] == "failed"
+    assert failed_record["error_message"] == "ValueError"
+    assert "shots" not in failed_record
+    assert "backend" not in failed_record
+    assert read_json(run.provenance_path)["chunk"]["tasks"] == {}
 
 
 @needs_posix

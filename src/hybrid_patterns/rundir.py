@@ -6,6 +6,7 @@
         provenance.json   one entry per stage
         result.json       written by the postprocess stage
         tasks/<stage>/<task>.json   per-task status of a job-array stage (one writer each)
+        tasks/<stage>/<task>.provenance.json   optional per-task provenance merged by summarize
         logs/             Slurm output
 
 Command line, for shell scripts that submit chained jobs::
@@ -174,15 +175,21 @@ class RunDir:
         atomic_write_json(self.task_path(stage, task), entry)
 
     def tasks(self, stage):
-        """Return ``{task_id: entry}`` for the task files of ``stage`` (ids are strings).
+        """Return ``{task_id: entry}`` for the task status files of ``stage`` (ids are strings).
 
-        Meant for live progress. It depends on a directory listing, which can lag on a shared
-        mount, so a finished task may be briefly absent. :meth:`summarize` does not use it.
+        Reads only ``<id>.json`` status files and ignores sidecars such as
+        ``<id>.provenance.json``. Meant for live progress: it depends on a directory listing,
+        which can lag on a shared mount, so a finished task may be briefly absent.
+        :meth:`summarize` does not use it.
         """
         directory = self._task_dir(stage)
         if not directory.is_dir():
             return {}
-        return {p.stem: read_json(p) for p in sorted(directory.glob("*.json"))}
+        return {
+            p.stem: read_json(p)
+            for p in sorted(directory.glob("*.json"))
+            if p.stem.isascii() and p.stem.isdigit()
+        }
 
     def summarize(self, stage, expected, **info):
         """Summarize task statuses and merge available provenance for completed tasks.
