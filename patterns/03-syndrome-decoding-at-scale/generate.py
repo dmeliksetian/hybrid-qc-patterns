@@ -1,4 +1,5 @@
-from qiskit import ClassicalRegister, QuantumCircuit, QuantumRegister
+from qiskit import ClassicalRegister, QuantumCircuit, QuantumRegister, transpile
+from qiskit_aer import AerSimulator
 from qiskit_aer.noise import NoiseModel, depolarizing_error, pauli_error
 
 
@@ -66,3 +67,14 @@ def _si1000_noise(p: float) -> NoiseModel:
     if p < 0 or p > 0.2:
         raise ValueError(f"Noise level p must be [0, 0.2], got {p}")
     return _gen_noise(p/10, p, 2*p, 5*p, p/10, 2*p)
+
+def _sample_memory(d: int, r: int, p: float, shots: int, seed: int = 42) -> list[str]:
+    """Sample bit-flip (Z-basis) repetition-code shots for odd distance d and r rounds."""
+    if shots < 1:
+        raise ValueError(f"Shots must be >= 1, got {shots}")
+    rc = _gen_rep_code(d, r)
+    noise_model = _si1000_noise(p)
+    sim = AerSimulator(method="stabilizer", noise_model=noise_model)
+    isa = transpile(rc, backend=sim, optimization_level=0)
+    res = sim.run(isa, shots=shots, memory=True, seed_simulator=seed).result()
+    return res.get_memory()

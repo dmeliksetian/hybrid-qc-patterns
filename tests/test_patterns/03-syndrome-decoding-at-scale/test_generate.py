@@ -55,6 +55,13 @@ def test_idle_meas_noise_survives_untranspiled_and_opt0():
     assert _nontrivial_shots(qc, nm) > 0
     assert _nontrivial_shots(transpile(qc, sim, optimization_level=0), nm) > 0
 
+def test_sample_memory():
+    assert generate._sample_memory(3, 2, 0.0, shots=10, seed=1) == ["000 00 00"] * 10
+    syn1 = generate._sample_memory(3, 2, 0.005, shots=10, seed=7)
+    syn2 = generate._sample_memory(3, 2, 0.005, shots=10, seed=7)
+    assert syn1 == syn2
+
+
 @pytest.mark.parametrize(("d", "r"), [(1, 2), (2, 2), (4, 2), (3, 0)])
 def test_gen_rep_code_rejects_invalid_params(d, r):
     with pytest.raises(ValueError):
