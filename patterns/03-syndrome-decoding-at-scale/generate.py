@@ -91,3 +91,19 @@ def _to_syndromes(mem: list[str], d: int, r: int) -> tuple[np.ndarray, np.ndarra
             raw_syn[s_idx, rnd] = [int(b) for b in regs[rnd][::-1]]
         final_data[s_idx] = [int(b) for b in regs[r][::-1]]
     return raw_syn, final_data
+
+def _to_dets_obs(
+    raw_syndromes: np.ndarray, final_data: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Convert (raw_syndromes, final_data) into flattened detectors and data[0] observable flips."""
+    shots, _, _ = raw_syndromes.shape
+    final_syn = (final_data[:, :-1] ^ final_data[:, 1:]).astype(np.uint8)
+    all_syn = np.concatenate([raw_syndromes, final_syn[:, None, :]], axis=1)
+
+    det_events = np.zeros_like(all_syn, dtype=np.uint8)
+    det_events[:, 0, :] = all_syn[:, 0, :]
+    det_events[:, 1:, :] = all_syn[:, 1:, :] ^ all_syn[:, :-1, :]
+
+    # Logical Z observable for |0...0> initial state (tracked via data[0]).
+    observables = final_data[:, 0].astype(np.uint8)
+    return det_events.reshape(shots, -1), observables

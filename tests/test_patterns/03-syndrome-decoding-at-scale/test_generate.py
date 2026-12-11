@@ -79,6 +79,27 @@ def test_to_syndromes_with_data_flip():
     assert np.all(raw_syn == np.array([1, 0], dtype=np.uint8))
     assert np.all(final_data == np.array([1, 0, 0], dtype=np.uint8))
 
+def test_to_dets_obs():
+    # Shot 0: data[0] flip before round 0 -> det(0,0) and obs=1
+    # Shot 1: anc[1] meas error at round 0 -> det(0,1), det(1,1), obs=0
+    # Shot 2: data[1] flip before final readout -> det(2,0), det(2,1), obs=0
+    raw_syn = np.array(
+        [
+            [[1, 0], [1, 0]],
+            [[0, 1], [0, 0]],
+            [[0, 0], [0, 0]],
+        ],
+        dtype=np.uint8,
+    )
+    final_data = np.array([[1, 0, 0], [0, 0, 0], [0, 1, 0]], dtype=np.uint8)
+    dets, obs = generate._to_dets_obs(raw_syn, final_data)
+
+    assert dets.dtype == np.uint8 and obs.dtype == np.uint8
+    assert dets.shape == (3, 6)
+    assert np.array_equal(dets[0], [1, 0, 0, 0, 0, 0]) and obs[0] == 1
+    assert np.array_equal(dets[1], [0, 1, 0, 1, 0, 0]) and obs[1] == 0
+    assert np.array_equal(dets[2], [0, 0, 0, 0, 1, 1]) and obs[2] == 0
+
 @pytest.mark.parametrize(("d", "r"), [(1, 2), (2, 2), (4, 2), (3, 0)])
 def test_gen_rep_code_rejects_invalid_params(d, r):
     with pytest.raises(ValueError):
