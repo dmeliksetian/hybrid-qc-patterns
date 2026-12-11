@@ -2,9 +2,17 @@ import importlib.util
 from pathlib import Path
 
 import pytest
+from qiskit import transpile
+from qiskit_aer import AerSimulator
 
 PATTERN = Path(__file__).resolve().parents[3] / "patterns" / "03-syndrome-decoding-at-scale"
 
+
+
+def _nontrivial_shots(qc, noise_model, shots=2000, seed=1):
+    sim = AerSimulator(method="stabilizer", noise_model=noise_model, seed_simulator=seed)
+    counts = sim.run(qc, shots=shots).result().get_counts()
+    return sum(n for bits, n in counts.items() if "1" in bits)
 
 def _load_generate():
     spec = importlib.util.spec_from_file_location("pattern03_generate", PATTERN / "generate.py")
@@ -31,13 +39,23 @@ def test_gen_rep_code_structure():
     assert ops["delay"] == 8
 
 def test_si1000_noise():
-    assert generate._si1000_noise(0.0)
     nm = generate._si1000_noise(p=0.005)
     for inst in "cx", "delay", "id", "measure", "reset":
         assert inst in nm.noise_instructions
 
+def test_si1000_noise_ideal():
+    nm = generate._si1000_noise(0.0)
+    assert nm.is_ideal()
+    assert nm.noise_instructions == []
 
-@pytest.mark.parametrize(("d", "r"), [(1, 2), (3, 0)])
+def test_idle_meas_noise_survives_untranspiled_and_opt0():
+    nm = generate._gen_noise(0, 0, 0, 0, 0, 0.5)
+    qc = generate._gen_rep_code(d=3, r=2)
+    sim = AerSimulator(method="stabilizer", noise_model=nm)
+    assert _nontrivial_shots(qc, nm) > 0
+    assert _nontrivial_shots(transpile(qc, sim, optimization_level=0), nm) > 0
+
+@pytest.mark.parametrize(("d", "r"), [(1, 2), (2, 2), (4, 2), (3, 0)])
 def test_gen_rep_code_rejects_invalid_params(d, r):
     with pytest.raises(ValueError):
         generate._gen_rep_code(d, r)
@@ -46,3 +64,11 @@ def test_gen_rep_code_rejects_invalid_params(d, r):
 def test_si1000_noise_rejects_invalid_params(p):
     with pytest.raises(ValueError):
         generate._si1000_noise(p)
+
+@pytest.mark.parametrize("optimization_level", [1, 2, 3])
+def test_idle_meas_noise_survives_transpile(optimization_level):
+    nm = generate._gen_noise(0, 0, 0, 0, 0, 0.5)
+    qc = generate._gen_rep_code(d=3, r=2)
+    sim = AerSimulator(method="stabilizer", noise_model=nm)
+    tqc = transpile(qc, sim, optimization_level=optimization_level)
+    assert _nontrivial_shots(tqc, nm) == 0

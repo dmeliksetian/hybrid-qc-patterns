@@ -19,13 +19,18 @@ job (`--dependency=afterany`) checks every chunk and merges the counts. The same
 Pattern 2.
 
 ## Quantum step
-TODO for mentee: a syndrome source for a repetition code, a simulator by default.
+TODO for mentee: a syndrome source for a bit flip repetition code, a simulator by default.
 
 ## Classical step
-TODO for mentee: the decoder, the merge into logical error rates with uncertainties.
+TODO for mentee: the decoder, the merge into logical bit flip error rates with uncertainties.
+Not a full quantum memory (protects against X errors only, Z errors are harmless in Z readout).
 
 ## How to run
-TODO for mentee.
+```bash
+pip install -e .
+# Local, no Slurm
+python patterns/03-syndrome-decoding-at-scale/run_local.py --root /tmp/hybrid-runs
+```
 
 ## Tradeoffs
 TODO for mentee: chunk size against file count and memory; decode speedup with the number of

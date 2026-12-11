@@ -3,8 +3,9 @@ from qiskit_aer.noise import NoiseModel, depolarizing_error, pauli_error
 
 
 def _gen_rep_code(d: int, r: int) -> QuantumCircuit:
-    if d < 2:
-        raise ValueError(f"Distance d must be >= 2, got {d}")
+    """Build bit flip repetition code circuit: odd distance d (= data qubits) and r rounds."""
+    if d < 3 or d % 2 == 0:
+        raise ValueError(f"Code distance d must be an odd integer >= 3, got {d}")
     if r < 1:
         raise ValueError(f"Rounds r must be >= 1, got {r}")
 
@@ -43,6 +44,7 @@ def _gen_noise(
         if p < 0 or p > 1:
             raise ValueError(f"Noise level p must be [0, 1], got {p}")
 
+    # p_gate1 only activates if H gates are present (phase flip rep code, surface code, ...)
     error_gate1 = depolarizing_error(p_gate1, 1)
     error_gate2 = depolarizing_error(p_gate2, 2)
     error_reset = pauli_error([('X', p_reset), ('I', 1 - p_reset)])
@@ -51,7 +53,7 @@ def _gen_noise(
     error_idle_meas = depolarizing_error(p_idle_meas, 1)
 
     noise_model = NoiseModel()
-    noise_model.add_all_qubit_quantum_error(error_gate1, ["x"])
+    noise_model.add_all_qubit_quantum_error(error_gate1, ["h"])
     noise_model.add_all_qubit_quantum_error(error_gate2, ["cx"])
     noise_model.add_all_qubit_quantum_error(error_reset, ["reset"])
     noise_model.add_all_qubit_quantum_error(error_meas, ["measure"])
