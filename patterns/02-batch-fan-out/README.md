@@ -45,8 +45,10 @@ whatever its exit code.
 `grid.json` before submitting jobs. It computes the task count as
 `ceil(len(points) / chunk_size)` and exports `RUN_DIR` and `NUM_TASKS`.
 
-Tasks never write `manifest.json`. Each writes its own `tasks/chunk/<task>.json` through
-`RunDir.stage("chunk", task=...)`, and the collect stage folds them with `RunDir.summarize`.
+Tasks never write `manifest.json` or `provenance.json`. Each writes its own
+`tasks/chunk/<task>.json` through `RunDir.stage("chunk", task=...)` and
+`tasks/chunk/<task>.provenance.json` through `provenance.record_task_provenance`, and the
+collect stage folds both with `RunDir.summarize`.
 Rationale: [docs/pattern-02-design.md](../../docs/pattern-02-design.md).
 
 ### Quantum step
@@ -76,22 +78,22 @@ creates 8 array tasks.
 - A task cancelled while pending writes no file and counts as `missing`.
 - Collect uses `afterany`, so it also runs after a failed or cancelled array. It then marks
   `chunk` `failed` in the manifest and exits non-zero instead of leaving it `pending`.
-- A requeued task overwrites its own file; there is no attempt counter.
+- A requeued task clears its prior provenance file and overwrites its own files; there is no attempt counter.
 
 ### Expected output
 Each run creates a directory at `<root>/<run_id>/` with these files.
 
 - `grid.json` stores the sweep points, chunk size, and `shape` as `[gamma_count, beta_count]`.
 - `tasks/chunk/<id>.json` records each task's status.
+- `tasks/chunk/<id>.provenance.json` records each task's provenance (`status`, backend/shots
+  on success, or `error_message` with the exception class name on failure).
 - `out/<id>.json` stores each task's objective values.
 - `manifest.json` records the `chunk` and `collect` stages, including task counts and any
   failed or missing task IDs.
+- `provenance.json` merges completed task provenance under `chunk.tasks` (failed-task
+  records remain in their per-task files).
 - `result.json` stores the landscape and minimum after successful collection.
 - `logs/` holds Slurm job logs.
-
-TODO for mentee: record provenance per task (`provenance.record_stage` rewrites one shared
-`provenance.json`, so it is not safe to call from parallel tasks as is; decide on a per-task
-layout first).
 
 ## Testing
 The QAOA workflow is covered by `tests/test_patterns/02-batch-fan-out/test_array_fan_out.py`.

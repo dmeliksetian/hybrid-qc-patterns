@@ -23,10 +23,12 @@ output. That makes every stage re-runnable on its own.
 
 ```
 <root>/<run_id>/
-    manifest.json     schema version, run_id, per-stage status
-    provenance.json   one entry per stage
-    logs/             Slurm stdout/stderr
-    ...               your stage outputs (JSON via checkpoint)
+    manifest.json                       schema version, run_id, per-stage status
+    provenance.json                     one entry per stage (array tasks merged under [stage]["tasks"])
+    tasks/<stage>/<id>.json             per-task status for job arrays
+    tasks/<stage>/<id>.provenance.json  optional per-task provenance for job arrays
+    logs/                               Slurm stdout/stderr
+    ...                                 your stage outputs (JSON via checkpoint)
 ```
 
 ## Example (generic, two stages)
@@ -76,16 +78,21 @@ stage. The previous SIGTERM handler is restored afterwards. SIGKILL cannot be ca
 `mark(stage, status, **info)` is the lower-level call and takes `pending|running|done|failed`.
 It rewrites the whole manifest without locking, so it needs a single writer at a time.
 
-**Job arrays.** Parallel array tasks must not call `mark`. Use
+**Job arrays.** Parallel array tasks must not call `mark` or `record_stage`. Use
 `with run.stage("fanout", task=os.environ["SLURM_ARRAY_TASK_ID"]):` (or `mark_task`), which
 writes only `tasks/<stage>/<task>.json`: one writer per file, atomic rename, no lock, so it
-is safe on the shared mount. Then, in the stage that runs `afterany` on the array (so it runs even if a task failed), call
-`run.summarize("fanout", expected=N)` (`N` tasks `0..N-1`, or an iterable of ids). It is the
-only manifest writer; it records `tasks={total, done, failed, running, missing}` and marks the
-stage `done`, or marks it `failed` with the offending ids in `not_done` and raises so the job
-exits non-zero. A task with no file counts as missing. `run.tasks(stage)` returns the raw
-per-task entries. A requeued task overwrites its own file. Expect hundreds to low thousands
-of small files per stage. See `examples/array_fan_out/` and
+is safe on the shared mount. Then, in the stage that runs `afterany` on the array (so it runs
+even if a task failed), call `run.summarize("fanout", expected=N)` (`N` tasks `0..N-1`, or an
+iterable of ids). It is the only manifest writer (and must be serialized with any other writer
+to `manifest.json` or `provenance.json`); it records `tasks={total, done, failed, running, missing}`,
+merges available per-task provenance for `done` tasks into `provenance[stage]["tasks"]`
+(preserving other stages and sibling fields, publishing completed tasks even on partial failure,
+clearing an existing `"tasks"` map to `{}` if none remain, or skipping `provenance.json` if the
+stage never had one), and marks the stage `done`, or marks it `failed` with the offending ids in
+`not_done` and raises so the job exits non-zero. A task with no file counts as missing.
+`run.tasks(stage)` returns only the `<id>.json` status entries (ignoring sidecars such as
+`<id>.provenance.json`). A requeued task overwrites its own file. Expect hundreds to low
+thousands of small files per stage. See `examples/array_fan_out/` and
 [pattern-02-design.md](pattern-02-design.md).
 
 **`checkpoint`** — `atomic_write_json` writes a temp file in the same directory and
@@ -94,7 +101,16 @@ data. On failure the old file is kept and the temp file removed.
 
 **`provenance`** — records only an allowlist of environment variables (`ENV_KEYS`),
 because the real environment holds API keys on the testbed. `record_stage` updates one
-key of `provenance.json` and leaves the others alone.
+key of `provenance.json` and leaves the others alone; it rewrites the whole file without
+locking, so keep a single writer at a time and never call it from parallel tasks. For
+job arrays, call `record_task_provenance(run.provenance_path, stage, task_id, **extra)`:
+it normalizes `task_id` (`"007"` and `7` both map to `7`) and atomically writes
+`tasks/<stage>/<id>.provenance.json`, which `RunDir.summarize` merges into
+`provenance[stage]["tasks"]`. By convention (see `patterns/02-batch-fan-out/work.py`),
+unlink any prior `<id>.provenance.json` at the start of a retry, write `status="done"`
+after writing task output and before `run.stage` marks the task `done`, and on failure
+write `status="failed"` with `error_message=type(exc).__name__` before marking `failed`
+(failed records stay in their per-task files and are omitted from `provenance.json`).
 
 **`retry.with_backoff`** — retries only the exceptions in `retry_on` (default
 `ConnectionError`, `TimeoutError`), waits `base_delay * 2**n` capped at `max_delay`, and

@@ -3,10 +3,10 @@
     <root>/<run_id>/
         manifest.json     schema version, run_id, per-stage status
         samples.json      written by the sample stage
-        provenance.json   one entry per stage
+        provenance.json   one entry per stage (array tasks merged under [stage]["tasks"])
         result.json       written by the postprocess stage
         tasks/<stage>/<task>.json   per-task status of a job-array stage (one writer each)
-        tasks/<stage>/<task>.provenance.json   optional per-task provenance merged by summarize
+        tasks/<stage>/<task>.provenance.json   optional per-task provenance, merged by summarize
         logs/             Slurm output
 
 Command line, for shell scripts that submit chained jobs::

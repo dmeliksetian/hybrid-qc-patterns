@@ -85,7 +85,10 @@ documentation states that Open Plan users cannot submit session jobs, which is w
 has a *simulator-only* class. See [execution-classes.md](execution-classes.md).
 
 **provenance** — a record of what produced a result: package versions, backend, Slurm job ids,
-timestamps. Stored in `provenance.json` with `provenance.record_stage`. See [helpers.md](helpers.md).
+timestamps. Serial stages write `provenance.json` with `provenance.record_stage`; parallel array
+tasks write per-task files (`tasks/<stage>/<id>.provenance.json`) with
+`provenance.record_task_provenance`, merged into `provenance[stage]["tasks"]` by
+`RunDir.summarize`. See [helpers.md](helpers.md).
 
 **QAMP** — the Qiskit Advocate Mentorship Program. This project is part of QAMP 2026.
 
