@@ -1,3 +1,4 @@
+import numpy as np
 from qiskit import ClassicalRegister, QuantumCircuit, QuantumRegister, transpile
 from qiskit_aer import AerSimulator
 from qiskit_aer.noise import NoiseModel, depolarizing_error, pauli_error
@@ -78,3 +79,15 @@ def _sample_memory(d: int, r: int, p: float, shots: int, seed: int = 42) -> list
     isa = transpile(rc, backend=sim, optimization_level=0)
     res = sim.run(isa, shots=shots, memory=True, seed_simulator=seed).result()
     return res.get_memory()
+
+def _to_syndromes(mem: list[str], d: int, r: int) -> tuple[np.ndarray, np.ndarray]:
+    """Parse Aer memory strings into uint8 (raw_syn, final_data) arrays."""
+    shots = len(mem)
+    raw_syn = np.empty((shots, r, d - 1), dtype=np.uint8)
+    final_data = np.empty((shots, d), dtype=np.uint8)
+    for s_idx, row in enumerate(mem):
+        regs = row.split(" ")[::-1]     # [syn_0, ..., syn_{r-1}, readout]
+        for rnd in range(r):
+            raw_syn[s_idx, rnd] = [int(b) for b in regs[rnd][::-1]]
+        final_data[s_idx] = [int(b) for b in regs[r][::-1]]
+    return raw_syn, final_data

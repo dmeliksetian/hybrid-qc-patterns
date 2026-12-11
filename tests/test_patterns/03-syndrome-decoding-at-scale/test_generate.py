@@ -1,8 +1,9 @@
 import importlib.util
 from pathlib import Path
 
+import numpy as np
 import pytest
-from qiskit import transpile
+from qiskit import QuantumCircuit, transpile
 from qiskit_aer import AerSimulator
 
 PATTERN = Path(__file__).resolve().parents[3] / "patterns" / "03-syndrome-decoding-at-scale"
@@ -61,6 +62,22 @@ def test_sample_memory():
     syn2 = generate._sample_memory(3, 2, 0.005, shots=10, seed=7)
     assert syn1 == syn2
 
+def test_to_syndromes_ordering():
+    raw_syn, final_data = generate._to_syndromes(["100 01 10"], d=3, r=2)
+    assert raw_syn.dtype == np.uint8 and final_data.dtype == np.uint8
+    assert np.array_equal(raw_syn[0, 0], [0, 1])   # syn_0
+    assert np.array_equal(raw_syn[0, 1], [1, 0])   # syn_1
+    assert np.array_equal(final_data[0], [0, 0, 1])  # readout
+
+def test_to_syndromes_with_data_flip():
+    base = generate._gen_rep_code(d=3, r=2)
+    prep = QuantumCircuit(*base.qregs, *base.cregs)
+    prep.x(prep.qubits[0])  # flip data[0]
+    qc = prep.compose(base)
+    mem = AerSimulator(method="stabilizer").run(qc, shots=5, memory=True).result().get_memory()
+    raw_syn, final_data = generate._to_syndromes(mem, d=3, r=2)
+    assert np.all(raw_syn == np.array([1, 0], dtype=np.uint8))
+    assert np.all(final_data == np.array([1, 0, 0], dtype=np.uint8))
 
 @pytest.mark.parametrize(("d", "r"), [(1, 2), (2, 2), (4, 2), (3, 0)])
 def test_gen_rep_code_rejects_invalid_params(d, r):
