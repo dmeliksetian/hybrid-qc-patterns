@@ -1,7 +1,12 @@
+import json
+from pathlib import Path
+
 import numpy as np
 from qiskit import ClassicalRegister, QuantumCircuit, QuantumRegister, transpile
 from qiskit_aer import AerSimulator
 from qiskit_aer.noise import NoiseModel, depolarizing_error, pauli_error
+
+from hybrid_patterns.checkpoint import atomic_write_json
 
 
 def _gen_rep_code(d: int, r: int) -> QuantumCircuit:
@@ -107,3 +112,55 @@ def _to_dets_obs(
     # Logical Z observable for |0...0> initial state (tracked via data[0]).
     observables = final_data[:, 0].astype(np.uint8)
     return det_events.reshape(shots, -1), observables
+
+def _chunkify(
+    out_dir: Path,
+    chunks_path: Path,
+    d: int,
+    r: int,
+    p: float,
+    shots: int,
+    chunk_size: int = 5000,
+    seed: int = 42,
+    decoder: str = "bplsd-minsum",
+) -> list[dict]:
+    """Sample deterministic chunks, write out/<id>.npz files, and record chunks.json."""
+    if shots < 1:
+        raise ValueError(f"shots must be >= 1, got {shots}")
+    if chunk_size < 1:
+        raise ValueError(f"chunk_size must be >= 1, got {chunk_size}")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    chunks: list[dict] = []
+    remaining = shots
+    chunk_id = 0
+
+    while remaining > 0:
+        n_shots = min(chunk_size, remaining)
+        chunk_seed = seed + chunk_id
+        mem = _sample_memory(d, r, p, n_shots, seed=chunk_seed)
+        raw_syn, final_data = _to_syndromes(mem, d, r)
+        detectors, observables = _to_dets_obs(raw_syn, final_data)
+
+        meta = {
+            "chunk_id": chunk_id,
+            "d": d,
+            "r": r,
+            "p": p,
+            "shots": n_shots,
+            "seed": chunk_seed,
+            "decoder": decoder,
+        }
+        np.savez(
+            out_dir / f"{chunk_id}.npz",
+            detectors=detectors,
+            observables=observables,
+            final_data=final_data,
+            meta_json=np.bytes_(json.dumps(meta).encode("utf-8")),
+        )
+        chunks.append(meta)
+        remaining -= n_shots
+        chunk_id += 1
+
+    atomic_write_json(chunks_path, chunks)
+    return chunks

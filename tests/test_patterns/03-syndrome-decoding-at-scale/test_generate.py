@@ -1,4 +1,5 @@
 import importlib.util
+import json
 from pathlib import Path
 
 import numpy as np
@@ -39,6 +40,11 @@ def test_gen_rep_code_structure():
     assert ops["measure"] == 21
     assert ops["delay"] == 8
 
+@pytest.mark.parametrize(("d", "r"), [(1, 2), (2, 2), (4, 2), (3, 0)])
+def test_gen_rep_code_rejects_invalid_params(d, r):
+    with pytest.raises(ValueError):
+        generate._gen_rep_code(d, r)
+
 def test_si1000_noise():
     nm = generate._si1000_noise(p=0.005)
     for inst in "cx", "delay", "id", "measure", "reset":
@@ -49,12 +55,25 @@ def test_si1000_noise_ideal():
     assert nm.is_ideal()
     assert nm.noise_instructions == []
 
+@pytest.mark.parametrize("p", [-0.01, 0.3])
+def test_si1000_noise_rejects_invalid_params(p):
+    with pytest.raises(ValueError):
+        generate._si1000_noise(p)
+
 def test_idle_meas_noise_survives_untranspiled_and_opt0():
     nm = generate._gen_noise(0, 0, 0, 0, 0, 0.5)
     qc = generate._gen_rep_code(d=3, r=2)
     sim = AerSimulator(method="stabilizer", noise_model=nm)
     assert _nontrivial_shots(qc, nm) > 0
     assert _nontrivial_shots(transpile(qc, sim, optimization_level=0), nm) > 0
+
+@pytest.mark.parametrize("optimization_level", [1, 2, 3])
+def test_transpile_deletes_id_delay_gates(optimization_level):
+    nm = generate._gen_noise(0, 0, 0, 0, 0, 0.5)
+    qc = generate._gen_rep_code(d=3, r=2)
+    sim = AerSimulator(method="stabilizer", noise_model=nm)
+    tqc = transpile(qc, sim, optimization_level=optimization_level)
+    assert _nontrivial_shots(tqc, nm) == 0
 
 def test_sample_memory():
     assert generate._sample_memory(3, 2, 0.0, shots=10, seed=1) == ["000 00 00"] * 10
@@ -100,20 +119,21 @@ def test_to_dets_obs():
     assert np.array_equal(dets[1], [0, 1, 0, 1, 0, 0]) and obs[1] == 0
     assert np.array_equal(dets[2], [0, 0, 0, 0, 1, 1]) and obs[2] == 0
 
-@pytest.mark.parametrize(("d", "r"), [(1, 2), (2, 2), (4, 2), (3, 0)])
-def test_gen_rep_code_rejects_invalid_params(d, r):
-    with pytest.raises(ValueError):
-        generate._gen_rep_code(d, r)
+def test_chunkify(tmp_path):
+    out_dir = tmp_path / "out"
+    chunks_path = tmp_path / "chunks.json"
+    chunks = generate._chunkify(out_dir, chunks_path, d=3, r=2, p=0.005, shots=12, chunk_size=5)
 
-@pytest.mark.parametrize("p", [-0.01, 0.3])
-def test_si1000_noise_rejects_invalid_params(p):
-    with pytest.raises(ValueError):
-        generate._si1000_noise(p)
+    assert [c["shots"] for c in chunks] == [5, 5, 2]
+    saved_chunks = json.loads(chunks_path.read_text(encoding="utf-8"))
+    assert saved_chunks == chunks
 
-@pytest.mark.parametrize("optimization_level", [1, 2, 3])
-def test_idle_meas_noise_survives_transpile(optimization_level):
-    nm = generate._gen_noise(0, 0, 0, 0, 0, 0.5)
-    qc = generate._gen_rep_code(d=3, r=2)
-    sim = AerSimulator(method="stabilizer", noise_model=nm)
-    tqc = transpile(qc, sim, optimization_level=optimization_level)
-    assert _nontrivial_shots(tqc, nm) == 0
+    with np.load(out_dir / "0.npz", allow_pickle=False) as npz:
+        assert npz["detectors"].shape == (5, 6)
+        assert npz["observables"].shape == (5,)
+        assert npz["final_data"].shape == (5, 3)
+        meta = json.loads(npz["meta_json"].tobytes().decode("utf-8"))
+        assert meta == chunks[0]
+
+    with np.load(out_dir / "2.npz", allow_pickle=False) as npz:
+        assert npz["detectors"].shape == (2, 6)
