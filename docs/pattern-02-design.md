@@ -22,10 +22,12 @@ hardware-eligible (independent tasks need no Runtime session); see
 The array stage is named `chunk` in the QAOA workflow and `fanout` in the GHZ example.
 
 1. **work** array: task `i` (`SLURM_ARRAY_TASK_ID`) reads its inputs, runs the quantum or
-   simulator step, writes `out/<i>.json`, and records its own status in
-   `tasks/<stage>/<i>.json`.
+   simulator step, writes `out/<i>.json`, optionally records its own provenance in
+   `tasks/<stage>/<i>.provenance.json` (used by the QAOA workflow), and records its own
+   status in `tasks/<stage>/<i>.json`.
 2. **collect** job: starts once every array task has ended, whatever its exit code
-   (`--dependency=afterany:<array job>`). It first calls `RunDir.summarize`, which verifies
+   (`--dependency=afterany:<array job>`). It first calls `RunDir.summarize`, which merges
+   available per-task provenance for completed tasks into `provenance.json` and verifies
    that all N task files say `done`. If any is not, it marks the array stage `failed` in the
    manifest and the job exits non-zero without writing `result.json`. Otherwise it merges
    `out/*.json` into `result.json`.
@@ -87,16 +89,17 @@ the task.
 ## Run directory contract
 ```
 <root>/<run_id>/
-  manifest.json           schema version, run_id, status of the array and collect stages
-  grid.json               sweep points, chunk size, and shape (QAOA only)
-  tasks/<stage>/<i>.json   per-task status, written only by task i
-  out/<i>.json            per-task result, written only by task i
-  result.json             collect output
-  logs/                   Slurm output, one file per array task (%A_%a)
+  manifest.json                      schema version, run_id, status of the array and collect stages
+  provenance.json                    stage provenance; tasks merged from completed array tasks
+  grid.json                          sweep points, chunk size, and shape (QAOA only)
+  tasks/<stage>/<i>.json             per-task status, written only by task i
+  tasks/<stage>/<i>.provenance.json  optional per-task provenance, written only by task i
+  out/<i>.json                       per-task result, written only by task i
+  result.json                        collect output
+  logs/                              Slurm output, one file per array task (%A_%a)
 ```
 All writes are atomic (temp file then rename). The run directory is passed to the jobs as an
-exported `RUN_DIR` environment variable, and the collect job reads `NUM_TASKS`. Per-task
-provenance remains open (see "Library surface").
+exported `RUN_DIR` environment variable, and the collect job reads `NUM_TASKS`.
 
 ## Library surface (`hybrid_patterns`), only what this pattern needs
 - `RunDir.create(root, [stage, "collect"])` creates a run directory with `logs/`. The QAOA
@@ -104,14 +107,16 @@ provenance remains open (see "Library surface").
 - `RunDir.stage(name, task=i)`: context manager that writes the task's status to its own
   file (`running`, then `done`, or `failed` with an `error`, including on SIGTERM), and never
   touches the manifest. `mark_task` is the lower-level call.
-- `RunDir.tasks(stage)` and `RunDir.summarize(stage, expected)`: read the task files and fold
-  them into the manifest (see "Status tracking").
+- `RunDir.tasks(stage)` and `RunDir.summarize(stage, expected)`: read only `<id>.json` status
+  files for live progress (ignoring sidecars such as `<id>.provenance.json`), fold task
+  statuses into `manifest.json`, and merge available per-task provenance for completed tasks
+  into `provenance.json` (see "Status tracking" and "Per-task provenance").
 - `RunDir.stage(name)` without `task`: status of the collect stage, which runs alone.
 - `checkpoint.atomic_write_json` / `read_json` for task outputs.
 - No Slurm helper: hand-written `.sbatch` files and a short `submit.sh`.
-- **Open: provenance.** `provenance.record_stage` rewrites a single shared `provenance.json`,
-  so it must not be called from parallel tasks. A per-task layout is needed (for example
-  `tasks/<stage>/<i>.provenance.json` merged by the collect stage).
+- `provenance.record_task_provenance(path, stage, task_id, **extra)`: writes one task's
+  provenance record to `tasks/<stage>/<id>.provenance.json`; `RunDir.summarize` merges
+  completed tasks into `provenance[stage]["tasks"]` (see "Per-task provenance").
 - **Open: retries.** `retry.with_backoff` should wrap QPU job submission in a task once the
   QAOA workflow uses a real backend.
 
@@ -209,14 +214,37 @@ run.summarize("fanout", expected=64)   # in the collect stage
   stale on NFS-like mounts.)
 - No attempt counter: a requeued task overwrites its own file.
 
+## Per-task provenance
+`provenance.record_stage` rewrites the whole run-level `provenance.json`, so parallel tasks
+would race on it and overwrite one another under the shared stage key (`chunk`). Per-task
+provenance uses the same one-file-per-task, single-collector pattern as task status:
+
+- **Per-task writes:** workers call `provenance.record_task_provenance(run.provenance_path, stage, task_id, **extra)`,
+  which atomically writes `provenance.collect(**extra)` to `tasks/<stage>/<id>.provenance.json`
+  (via `run.task_path(stage, task_id).with_suffix(".provenance.json")`, so `"007"` and `7`
+  both normalize to `7`). The QAOA worker writes `status: "done"` after `out/<id>.json` and
+  before `run.stage` marks the task `done`.
+- **Merge:** `RunDir.summarize(stage, expected)` reads available `.provenance.json` files for
+  expected `done` tasks, replaces only `provenance[stage]["tasks"]` (preserving sibling fields
+  and other stages), and writes `provenance.json` atomically. All writers to `provenance.json`
+  (`summarize` and `record_stage`) must still run one at a time. `RunDir.tasks(stage)` filters
+  to ASCII-digit stems (`3.json`, not `3.provenance.json`).
+- **Failures, retries, and optional provenance:** on failure, the QAOA worker writes
+  `status: "failed"` with `error_message` set to `type(exc).__name__` only (full error stays
+  in `tasks/<stage>/<id>.json`) before marking the task `failed`; on retry, it deletes any
+  prior `<id>.provenance.json` at attempt start. Workers that skip provenance still count as
+  `done`. If no records are merged, `summarize` clears an existing `"tasks"` map to `{}` (or
+  skips writing `provenance.json` if the stage never had one). On partial failure, completed
+  tasks are published while failed records stay in their per-task files.
+
 ## Failure handling
 | Failure | Behaviour |
 |---|---|
-| a task raises or is killed by SIGTERM (timeout, `scancel`) | its file says `failed` with an `error`; collect still runs (`afterany`), `summarize` marks the array stage `failed` with the id in `not_done`, and collect exits non-zero |
+| a task raises or is killed by SIGTERM (timeout, `scancel`) | its status file says `failed` with an `error` and any task provenance says `failed` with `type(exc).__name__`; collect still runs (`afterany`), publishes completed-task provenance, `summarize` marks the array stage `failed` with the id in `not_done`, and collect exits non-zero |
 | a task is killed by SIGKILL (for example out of memory) | its file stays `running`; collect runs and counts it as not done (`running` in the counts) |
 | a task is cancelled while pending | no file is written; collect counts it as `missing` |
-| every task is done | `summarize` marks the array stage `done` with counts, and collect merges the outputs |
-| one task needs a re-run | resubmit `work.sbatch` for that id (`--array=<id>`) with `RUN_DIR` exported; it overwrites its own files; then submit collect again |
+| every task is done | `summarize` merges available per-task provenance and marks the array stage `done` with counts, and collect merges the outputs |
+| one task needs a re-run | resubmit `work.sbatch` for that id (`--array=<id>`) with `RUN_DIR` exported; it clears its prior provenance file and overwrites its own files; then submit collect again to rebuild `provenance.json` |
 | duplicate submit | `RunDir.create` refuses an existing run id; tasks themselves do not refuse to overwrite their outputs |
 
 **Open:** there is no helper script yet for the single-task re-run in the table. Collect must
@@ -225,12 +253,15 @@ be submitted again by hand with `NUM_TASKS` exported.
 ## Testing
 - Unit (CI, simulator only): parallel tasks lose no updates and leave the manifest unchanged;
   a failing or SIGTERMed task is recorded in its own file; `summarize` for success and for
-  failed, running and missing tasks (`tests/test_library.py`); the example run locally task
+  failed, running and missing tasks; parallel per-task provenance (shared start signal,
+  sparse ID `"007"`, no lost updates), no-provenance skip, partial failure + `RunDir.tasks()`
+  filtering, and retry-failure cleanup (`tests/test_library.py`); the example run locally task
   by task plus collect; collect failing when a task is missing; `submit.sh` against a fake
   `sbatch` (`tests/test_example_array_fan_out.py`).
-- `tests/test_patterns/02-batch-fan-out/test_array_fan_out.py` runs the QAOA sweep locally,
-  checks collection failures for missing tasks and invalid grid sizes, and tests Slurm
-  submission and cleanup with a fake `sbatch`.
+- `tests/test_patterns/02-batch-fan-out/test_array_fan_out.py` runs the QAOA sweep locally
+  (including merged per-task provenance), checks collection failures for missing/failed tasks,
+  retry-then-failure provenance cleanup, and invalid grid sizes, and tests Slurm submission
+  and cleanup with a fake `sbatch`.
 - Integration (`@pytest.mark.integration`, testbed only). All four fan-out tests in
   `tests/test_slurm_chain_integration.py` passed on the Slurm v0.3.1 testbed on 2026-12-05.
   The QAOA tests used Aer. See [Testing on the testbed](testing-on-the-testbed.md).

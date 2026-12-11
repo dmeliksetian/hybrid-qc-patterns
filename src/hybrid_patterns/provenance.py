@@ -9,6 +9,7 @@ from importlib import metadata
 from pathlib import Path
 
 from .checkpoint import atomic_write_json, read_json
+from .rundir import RunDir
 
 PACKAGES = (
     "hybrid-qc-patterns",
@@ -87,3 +88,17 @@ def record_stage(path, stage, **extra):
     data[stage] = collect(**extra)
     atomic_write_json(path, data)
     return data[stage]
+
+
+def record_task_provenance(path, stage, task_id, **extra):
+    """Write and return one array task's provenance record.
+
+    Pass the run's ``provenance_path`` as ``path``. Each task writes to its own
+    ``tasks/<stage>/<id>.provenance.json`` file and takes the same extra arguments
+    as :func:`collect`.
+    """
+    run = RunDir(Path(path).parent)
+    task_path = run.task_path(stage, task_id).with_suffix(".provenance.json")
+    data = collect(**extra)
+    atomic_write_json(task_path, data)
+    return data

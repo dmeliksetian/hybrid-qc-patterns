@@ -55,24 +55,31 @@ generate, and `NUM_TASKS` is the number of chunks.
 ## Run directory contract
 ```
 <root>/<run_id>/
-  manifest.json              schema version, run_id, stage statuses (generate, decode, collect)
-  chunks.json                chunk id, distance, noise level, shots, seed, decoder
-  shots/<i>.npz              syndrome data for chunk i (format Open)
-  tasks/decode/<i>.json      per-task status, written only by task i
-  out/<i>.json               per-chunk counts and decoder settings
-  result.json                logical error rates with uncertainties
+  manifest.json                     schema version, run_id, stage statuses (generate, decode, collect)
+  provenance.json                   stage provenance; tasks merged from completed decode tasks
+  chunks.json                       chunk id, distance, noise level, shots, seed, decoder
+  shots/<i>.npz                     syndrome data for chunk i (format Open)
+  tasks/decode/<i>.json             per-task status, written only by task i
+  tasks/decode/<i>.provenance.json  per-task provenance, written only by task i
+  out/<i>.json                      per-chunk counts and decoder settings
+  result.json                       logical error rates with uncertainties
   logs/
 ```
 All writes are atomic. Each chunk's seed is recorded, so a re-run of one chunk is reproducible.
 
 ## Library surface (`hybrid_patterns`)
 - Existing: `RunDir.create`, `RunDir.stage(name, task=i)`, `RunDir.summarize`,
+  `provenance.record_stage`, `provenance.record_task_provenance`,
   `checkpoint.atomic_write_json`, `read_json`.
-- **Open: Provenance.** Each chunk should record the decoder name and version, its settings, the
-  code and noise parameters and the seed. Parallel Slurm array tasks must not call `provenance.record_stage`
-  concurrently on the shared `provenance.json`. Instead, each chunk/decode task `<i>` writes an
-  isolated per-task provenance file (`tasks/decode/<i>.provenance.json`). The single collect stage
-  merges all `tasks/decode/*.provenance.json` records into the run's `provenance.json`. 
+- **Provenance.** Each chunk should record the decoder name and version, its settings, the code
+  and noise parameters, and the seed. Parallel Slurm array tasks must not call
+  `provenance.record_stage` on the shared `provenance.json`; instead, each decode task `<i>`
+  calls `provenance.record_task_provenance(run.provenance_path, "decode", i, ...)` to write an
+  isolated `tasks/decode/<i>.provenance.json` file (clearing any prior file on retry, and
+  recording `status="failed"` with `error_message=type(exc).__name__` on failure). In the
+  collect stage, `RunDir.summarize` merges available provenance for expected completed (`done`)
+  tasks into `provenance["decode"]["tasks"]`, leaving failed-task records in their per-task
+  files (see [pattern-02-design.md](pattern-02-design.md) and [helpers.md](helpers.md)).
 - **Open: Retries.** Not used for the simulator syndrome source (`AerSimulator`), which is local
   and deterministic (failures should fail fast). `retry.with_backoff` wraps QPU job submission
   and polling only on the optional real-hardware path.
