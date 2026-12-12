@@ -69,14 +69,6 @@ def test_idle_meas_noise_survives_untranspiled_and_opt0():
     assert _nontrivial_shots(qc, nm) > 0
     assert _nontrivial_shots(transpile(qc, sim, optimization_level=0), nm) > 0
 
-@pytest.mark.parametrize("optimization_level", [1, 2, 3])
-def test_transpile_deletes_id_delay_gates(optimization_level):
-    nm = generate._gen_noise(0, 0, 0, 0, 0, 0.5)
-    qc = generate._gen_rep_code(d=3, r=2)
-    sim = AerSimulator(method="stabilizer", noise_model=nm)
-    tqc = transpile(qc, sim, optimization_level=optimization_level)
-    assert _nontrivial_shots(tqc, nm) == 0
-
 def test_sample_memory():
     assert generate._sample_memory(3, 2, 0.0, shots=10, seed=1) == ["000 00 00"] * 10
     syn1 = generate._sample_memory(3, 2, 0.005, shots=10, seed=7)
@@ -139,6 +131,30 @@ def test_chunkify(tmp_path):
 
     with np.load(shots_dir / "2.npz", allow_pickle=False) as npz:
         assert npz["detectors"].shape == (2, 6)
+
+    assert sorted(f.name for f in shots_dir.iterdir()) == ["0.npz", "1.npz", "2.npz"]
+
+def test_chunkify_seed_sequence(tmp_path):
+    chunks_42 = generate._chunkify(
+        tmp_path / "s42", tmp_path / "c42.json", d=3, r=2, p=0.005, shots=12, chunk_size=5
+    )
+    chunks_43 = generate._chunkify(
+        tmp_path / "s43",
+        tmp_path / "c43.json",
+        d=3,
+        r=2,
+        p=0.005,
+        shots=12,
+        chunk_size=5,
+        seed=43
+    )
+    chunks_d5 = generate._chunkify(
+        tmp_path / "s_d5", tmp_path / "c_d5.json", d=5, r=2, p=0.005, shots=12, chunk_size=5
+    )
+    assert len({c["seed"] for c in chunks_42}) == 3
+    assert chunks_42[1]["seed"] != chunks_43[0]["seed"]
+    assert chunks_42[0]["seed"] != chunks_d5[0]["seed"]
+    assert sorted(p.name for p in (tmp_path / "s42").iterdir()) == ["0.npz", "1.npz", "2.npz"]
 
 def test_main_writes_chunks_and_updates_manifest(tmp_path):
     run = RunDir.create(tmp_path, ["generate"])

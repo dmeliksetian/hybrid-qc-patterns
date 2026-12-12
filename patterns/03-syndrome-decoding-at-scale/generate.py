@@ -1,5 +1,8 @@
 import argparse
 import json
+import os
+import struct
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -79,18 +82,28 @@ def _si1000_noise(p: float) -> NoiseModel:
     return _gen_noise(p/10, p, 2*p, 5*p, p/10, 2*p)
 
 def _sample_memory(d: int, r: int, p: float, shots: int, seed: int = 42) -> list[str]:
-    """Sample bit-flip (Z-basis) repetition-code shots for odd distance d and r rounds."""
+    """Sample bit-flip (Z-basis) repetition-code shots for odd distance d and r rounds.
+
+    Returns a list of `shots` strings, each formatted as space-separated registers
+        `readout syn_{r-1} ... syn_0` each in Qiskit bit order.
+    """
     if shots < 1:
         raise ValueError(f"Shots must be >= 1, got {shots}")
     rc = _gen_rep_code(d, r)
     noise_model = _si1000_noise(p)
     sim = AerSimulator(method="stabilizer", noise_model=noise_model)
+    # optimization_level >= 1 strips id gates used for SI1000 idle noise.
     isa = transpile(rc, backend=sim, optimization_level=0)
     res = sim.run(isa, shots=shots, memory=True, seed_simulator=seed).result()
     return res.get_memory()
 
 def _to_syndromes(mem: list[str], d: int, r: int) -> tuple[np.ndarray, np.ndarray]:
-    """Parse Aer memory strings into uint8 (raw_syn, final_data) arrays."""
+    """Parse Aer memory strings into uint8 (raw_syn, final_data) arrays.
+
+    Returns:
+    - raw_syn: (shots, r, d - 1) uint8, ancilla bits anc_0..anc_{d-2} per round.
+    - final_data: (shots, d) uint8, final readout bits data_0..data_{d-1}.
+    """
     shots = len(mem)
     raw_syn = np.empty((shots, r, d - 1), dtype=np.uint8)
     final_data = np.empty((shots, d), dtype=np.uint8)
@@ -104,7 +117,14 @@ def _to_syndromes(mem: list[str], d: int, r: int) -> tuple[np.ndarray, np.ndarra
 def _to_dets_obs(
     raw_syndromes: np.ndarray, final_data: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Convert (raw_syndromes, final_data) into flattened detectors and data[0] observable flips."""
+    """Convert (raw_syndromes, final_data) to detection events and observable flips.
+
+    Computes round-to-round XORs (syn_0, syn_t ^ syn_{t-1}, ..., final_syn ^ syn_{r-1}).
+
+    Returns:
+    - detectors: (shots, (r + 1) * (d - 1)) uint8 detection events in round-major order.
+    - observables: (shots,) uint8 ground-truth logical Z flips on |0...0> (final_data[:, 0]).
+    """
     shots, _, _ = raw_syndromes.shape
     final_syn = (final_data[:, :-1] ^ final_data[:, 1:]).astype(np.uint8)
     all_syn = np.concatenate([raw_syndromes, final_syn[:, None, :]], axis=1)
@@ -117,6 +137,20 @@ def _to_dets_obs(
     observables = final_data[:, 0].astype(np.uint8)
     return det_events.reshape(shots, -1), observables
 
+def _atomic_savez(path: Path, **arrays: np.ndarray) -> None:
+    """Write a .npz archive atomically via a temporary file in the same directory."""
+    fd, tmp_name = tempfile.mkstemp(
+        dir=path.parent, prefix=f".{path.stem}.", suffix=".npz.tmp"
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            np.savez(fh, **arrays)
+        os.replace(tmp_path, path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
 def _chunkify(
     shots_dir: Path,
     chunks_path: Path,
@@ -128,20 +162,21 @@ def _chunkify(
     seed: int = 42,
     decoder: str = "bplsd-minsum",
 ) -> list[dict]:
-    """Sample deterministic chunks, write shots/<id>.npz files, and record chunks.json."""
+    """Sample deterministic chunks, write shots/<id>.npz atomically, and record chunks.json."""
     if shots < 1:
         raise ValueError(f"shots must be >= 1, got {shots}")
     if chunk_size < 1:
         raise ValueError(f"chunk_size must be >= 1, got {chunk_size}")
 
     shots_dir.mkdir(parents=True, exist_ok=True)
-    chunks: list[dict] = []
-    remaining = shots
-    chunk_id = 0
+    n_chunks = (shots + chunk_size - 1) // chunk_size
+    p_words = np.frombuffer(struct.pack("!d", float(p)), dtype=np.uint32).tolist()
+    children = np.random.SeedSequence([seed, d, r, *p_words]).spawn(n_chunks)
 
-    while remaining > 0:
-        n_shots = min(chunk_size, remaining)
-        chunk_seed = seed + chunk_id
+    chunks: list[dict] = []
+    for chunk_id, child in enumerate(children):
+        n_shots = min(chunk_size, shots - chunk_id * chunk_size)
+        chunk_seed = int(child.generate_state(1, dtype=np.uint32)[0])
         mem = _sample_memory(d, r, p, n_shots, seed=chunk_seed)
         raw_syn, final_data = _to_syndromes(mem, d, r)
         detectors, observables = _to_dets_obs(raw_syn, final_data)
@@ -155,7 +190,7 @@ def _chunkify(
             "seed": chunk_seed,
             "decoder": decoder,
         }
-        np.savez(
+        _atomic_savez(
             shots_dir / f"{chunk_id}.npz",
             detectors=detectors,
             observables=observables,
@@ -163,8 +198,6 @@ def _chunkify(
             meta_json=np.bytes_(json.dumps(meta).encode("utf-8")),
         )
         chunks.append(meta)
-        remaining -= n_shots
-        chunk_id += 1
 
     atomic_write_json(chunks_path, chunks)
     return chunks
