@@ -7,6 +7,8 @@ import pytest
 from qiskit import QuantumCircuit, transpile
 from qiskit_aer import AerSimulator
 
+from hybrid_patterns.rundir import RunDir
+
 PATTERN = Path(__file__).resolve().parents[3] / "patterns" / "03-syndrome-decoding-at-scale"
 
 
@@ -120,20 +122,46 @@ def test_to_dets_obs():
     assert np.array_equal(dets[2], [0, 0, 0, 0, 1, 1]) and obs[2] == 0
 
 def test_chunkify(tmp_path):
-    out_dir = tmp_path / "out"
+    shots_dir = tmp_path / "shots"
     chunks_path = tmp_path / "chunks.json"
-    chunks = generate._chunkify(out_dir, chunks_path, d=3, r=2, p=0.005, shots=12, chunk_size=5)
+    chunks = generate._chunkify(shots_dir, chunks_path, d=3, r=2, p=0.005, shots=12, chunk_size=5)
 
     assert [c["shots"] for c in chunks] == [5, 5, 2]
     saved_chunks = json.loads(chunks_path.read_text(encoding="utf-8"))
     assert saved_chunks == chunks
 
-    with np.load(out_dir / "0.npz", allow_pickle=False) as npz:
+    with np.load(shots_dir / "0.npz", allow_pickle=False) as npz:
         assert npz["detectors"].shape == (5, 6)
         assert npz["observables"].shape == (5,)
         assert npz["final_data"].shape == (5, 3)
         meta = json.loads(npz["meta_json"].tobytes().decode("utf-8"))
         assert meta == chunks[0]
 
-    with np.load(out_dir / "2.npz", allow_pickle=False) as npz:
+    with np.load(shots_dir / "2.npz", allow_pickle=False) as npz:
         assert npz["detectors"].shape == (2, 6)
+
+def test_main_writes_chunks_and_updates_manifest(tmp_path):
+    run = RunDir.create(tmp_path, ["generate"])
+    generate.main(
+        [
+            "--run-dir",
+            str(run.path),
+            "--d",
+            "3",
+            "--r",
+            "2",
+            "--p",
+            "0.005",
+            "--shots",
+            "12",
+            "--chunk-size",
+            "5",
+            "--seed",
+            "7",
+        ]
+    )
+    assert run.manifest()["stages"]["generate"]["status"] == "done"
+    chunks = json.loads((run.path / "chunks.json").read_text(encoding="utf-8"))
+    assert [c["shots"] for c in chunks] == [5, 5, 2]
+    assert (run.path / "shots" / "0.npz").is_file()
+    assert (run.path / "shots" / "2.npz").is_file()

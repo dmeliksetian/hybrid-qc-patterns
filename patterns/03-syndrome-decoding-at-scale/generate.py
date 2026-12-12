@@ -1,3 +1,4 @@
+import argparse
 import json
 from pathlib import Path
 
@@ -7,6 +8,9 @@ from qiskit_aer import AerSimulator
 from qiskit_aer.noise import NoiseModel, depolarizing_error, pauli_error
 
 from hybrid_patterns.checkpoint import atomic_write_json
+from hybrid_patterns.rundir import RunDir
+
+STAGE = "generate"
 
 
 def _gen_rep_code(d: int, r: int) -> QuantumCircuit:
@@ -114,7 +118,7 @@ def _to_dets_obs(
     return det_events.reshape(shots, -1), observables
 
 def _chunkify(
-    out_dir: Path,
+    shots_dir: Path,
     chunks_path: Path,
     d: int,
     r: int,
@@ -124,13 +128,13 @@ def _chunkify(
     seed: int = 42,
     decoder: str = "bplsd-minsum",
 ) -> list[dict]:
-    """Sample deterministic chunks, write out/<id>.npz files, and record chunks.json."""
+    """Sample deterministic chunks, write shots/<id>.npz files, and record chunks.json."""
     if shots < 1:
         raise ValueError(f"shots must be >= 1, got {shots}")
     if chunk_size < 1:
         raise ValueError(f"chunk_size must be >= 1, got {chunk_size}")
 
-    out_dir.mkdir(parents=True, exist_ok=True)
+    shots_dir.mkdir(parents=True, exist_ok=True)
     chunks: list[dict] = []
     remaining = shots
     chunk_id = 0
@@ -152,7 +156,7 @@ def _chunkify(
             "decoder": decoder,
         }
         np.savez(
-            out_dir / f"{chunk_id}.npz",
+            shots_dir / f"{chunk_id}.npz",
             detectors=detectors,
             observables=observables,
             final_data=final_data,
@@ -164,3 +168,33 @@ def _chunkify(
 
     atomic_write_json(chunks_path, chunks)
     return chunks
+
+def main(argv: list[str] | None = None) -> None:
+    """Generate deterministic repetition-code syndrome chunks in a run directory."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run-dir", required=True)
+    parser.add_argument("--d", type=int, default=5, help="odd code distance (data qubits)")
+    parser.add_argument("--r", type=int, default=4, help="number of syndrome rounds")
+    parser.add_argument("--p", type=float, default=0.005, help="SI1000 physical error rate")
+    parser.add_argument("--shots", type=int, default=50000, help="total shots across all chunks")
+    parser.add_argument("--chunk-size", type=int, default=5000, help="shots per chunk")
+    parser.add_argument("--seed", type=int, default=42, help="base RNG seed")
+    parser.add_argument("--decoder", default="bplsd-minsum", help="target decoder name")
+    args = parser.parse_args(argv)
+
+    run = RunDir(args.run_dir)
+    with run.stage(STAGE):
+        _chunkify(
+            shots_dir=run.path / "shots",
+            chunks_path=run.path / "chunks.json",
+            d=args.d,
+            r=args.r,
+            p=args.p,
+            shots=args.shots,
+            chunk_size=args.chunk_size,
+            seed=args.seed,
+            decoder=args.decoder,
+        )
+
+if __name__ == "__main__":
+    main()
