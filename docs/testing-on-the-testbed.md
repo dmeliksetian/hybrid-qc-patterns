@@ -12,14 +12,14 @@ This page only lists what matters for this repo; the cluster's own docs cover th
 - [UPGRADING.md](https://github.com/dmeliksetian/slurm-qiskit-cluster/blob/v0.3.1/UPGRADING.md):
   the QRMI rename (below)
 
-> On 2026-12-05, all six simulator integration tests from commit `d43d1c6` passed in 43.29 s
+> On 2026-12-14, all six simulator integration tests from commit `d43d1c6` passed in 43.29 s
 > on the v0.3.1 Slurm testbed with Python 3.12.16, pytest 9.0.2, Qiskit 2.6.2, and Aer 0.18.2.
 > `tests/test_slurm_chain_integration.py` exercises the `submit.sh` scripts in
 > `examples/two_stage_chain`, `examples/array_fan_out`, and `patterns/02-batch-fan-out`,
 > including the failure path for each workflow.
 >
-> The manual SIGTERM check has a separate result below. Validation of the QPU path and
-> v0.4.0 (Python 3.13) is pending.
+> The manual SIGTERM check has a separate result below.
+> Validation of the QPU path and v0.4.0 (Python 3.13) is pending.
 
 ## Important points
 
