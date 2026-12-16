@@ -56,9 +56,10 @@ At each iteration, evaluate the current angle and the two shifts `theta ± π/2`
 parameter-array Estimator call. The classical optimizer computes the gradient as half the
 difference between the positive and negative shift energies, then subtracts 0.4 times the
 gradient from the current angle. Because Pattern 2's Estimator is finite-shot and noisy,
-`shots` and a simulator seed are recorded for reproducibility via
-`options["simulator"]["seed_simulator"]`, while plain gradient descent still needs no
-momentum history to resume.
+`shots` and a base simulator `seed` are recorded in the checkpoint and each iteration sets
+`options["simulator"]["seed_simulator"]` to `seed + completed_iterations` for reproducible,
+per-iteration shot noise across uninterrupted and resumed runs, while plain gradient descent
+still needs no momentum history to resume.
 
 **Hardware-eligible. Neither schedule requires a Qiskit Runtime session.** The optimizer
 supplies all parameters for each independent Estimator request. The first implementation
@@ -81,16 +82,20 @@ state for the simulator example is
   "step_size": 0.4,
   "completed_iterations": 0,
   "next_theta": 1.0,
+  "last": null,
   "best": null,
   "converged": false
 }
 ```
 
-After each update, increment the completed count, store the next angle in radians and
-keep the lowest energy seen at an unshifted angle with its corresponding angle in
-`best` (for example, `{"theta": 1.0, "energy": 0.5239955010083164}` from a finite-shot
-estimate near `cos(1.0)`). The fixed-length example leaves `converged` false. An optimizer
-with an early stopping rule can set it when that rule is satisfied.
+After each update, increment the completed count, store the next angle in radians, record
+the most recently evaluated unshifted angle and its measured energy in `last`, and keep
+the lowest energy seen at an unshifted angle with its corresponding angle in `best` (for
+example, `{"theta": 1.0, "energy": 0.5239955010083164}` from a finite-shot estimate near
+`cos(1.0)`). Recording `last` alongside `best` avoids relying solely on the minimum over
+noisy evaluations, which can be biased low by shot noise. The fixed-length example leaves
+`converged` false. An optimizer with an early stopping rule can set it when that rule is
+satisfied.
 
 Write each snapshot with `checkpoint.atomic_write_json(run.path / "checkpoint.json", state)`.
 Atomic replacement lets readers see a complete snapshot. Only one job may write at a time.
@@ -108,5 +113,6 @@ between processes.
   Read the saved count and submit one job or rebuild the chain for the remaining work.
   For example, after 14 committed updates the new first job starts at iteration 15.
 - **On completion**, when the count reaches the limit or the optimizer has converged,
-  atomically write the best pair and completed count to `result.json`. If interrupted
-  during this step, recreate the result from the checkpoint without another evaluation.
+  atomically write the `best` and `last` pairs and completed count to `result.json`. If
+  interrupted during this step, recreate the result from the checkpoint without another
+  evaluation.
