@@ -12,14 +12,15 @@ This page only lists what matters for this repo; the cluster's own docs cover th
 - [UPGRADING.md](https://github.com/dmeliksetian/slurm-qiskit-cluster/blob/v0.3.1/UPGRADING.md):
   the QRMI rename (below)
 
-> On 2026-12-05, all six simulator integration tests from commit `d43d1c6` passed in 43.29 s
+> On 2026-12-14, all six simulator integration tests from commit `b9fb199` passed in 235.2 s
 > on the v0.3.1 Slurm testbed with Python 3.12.16, pytest 9.0.2, Qiskit 2.6.2, and Aer 0.18.2.
 > `tests/test_slurm_chain_integration.py` exercises the `submit.sh` scripts in
 > `examples/two_stage_chain`, `examples/array_fan_out`, and `patterns/02-batch-fan-out`,
-> including the failure path for each workflow.
->
-> The manual SIGTERM check has a separate result below. Validation of the QPU path and
-> v0.4.0 (Python 3.13) is pending.
+> including the failure path for each workflow (e.g., `test_job_array_fan_out`, 
+> `test_collect_fails_when_chunk_statuses_are_missing`).
+> The manual SIGTERM check has a separate result below.
+> 
+> Validation of the QPU path and v0.4.0 (Python 3.13) is pending.
 
 ## Important points
 
@@ -137,15 +138,66 @@ trap 'kill -TERM $PID' TERM
 wait $PID || true; wait $PID
 ```
 
-### Still unverified
+Check the `KillWait` limit.
 
-- The time-limit path: add `#SBATCH --time=00:01:00`, do not cancel, and expect `TIMEOUT` in
-  `sacct` and the same `failed` manifest. Python must finish its write before `KillWait`
-  (`scontrol show config | grep KillWait`).
-- That a stage killed this way blocks an `afterok` dependent. A cancelled job reports exit code
-  `0:0`, so a dependent would be cancelled because the job was cancelled, not because of the
-  script's exit code. Check it with `submit.sh` and `scancel` on the first job.
-- Record the results here once someone has run them.
+```bash
+scontrol show config | grep KillWait
+```
+
+Add `#SBATCH --time=00:01:00` to `stage.sbatch`. Run it from again without `scancel`.
+
+```bash
+export PYTHONPATH=/shared/data/NAME/src
+RUN_DIR=$(python -m hybrid_patterns.rundir new /shared/data/sigterm-check/runs sample)
+export RUN_DIR
+JOB=$(sbatch --parsable --output="$RUN_DIR/logs/%j.out" stage.sbatch)
+sacct -S now-10minutes -j $JOB -X --format=JobID,State,ExitCode
+cat "$RUN_DIR/manifest.json"
+```
+
+Wait ~90s without scancel, then check:
+
+```bash
+sacct -S now-10minutes -j $JOB -X --format=JobID,State,ExitCode
+cat "$RUN_DIR/manifest.json"
+```
+
+Expected: `sample` is `failed` with `terminated by signal 15 (SIGTERM)`, and sacct shows `TIMEOUT`.
+
+**Result (2026-12-14, Slurm 23.11.9, `KillWait = 30 sec`): passed.** `sacct` reported
+`TIMEOUT` with exit code `0:0`, and `manifest.json` recorded `sample` as `"status": "failed"`
+with `"error": "terminated by signal 15 (SIGTERM)"` before `KillWait` expired.
+
+The same is also observed when running `examples/two_stage_chain/submit.sh` (with `--dependency=afterok`).
+Submit the chain with enough work in `sample` to catch it while `RUNNING` (e.g., `--num-qubits 26 --shots 256`).
+
+```bash
+export PYTHONPATH=/shared/data/NAME/src
+SINCE=$(date -d "30 seconds ago" "+%Y-%m-%dT%H:%M:%S")
+OUT=$(bash examples/two_stage_chain/submit.sh /shared/data/sigterm-check/runs --num-qubits 26 --shots 256)
+RUN_DIR=$(echo "$OUT" | awk -F': ' '/^run dir:/ {print $2}')
+SAMPLE_JOB=$(echo "$OUT" | awk -F': ' '/^sample job:/ {print $2}')
+POST_JOB=$(echo "$OUT" | awk -F': ' '/^postprocess job:/ {print $2}')
+squeue --me
+```
+
+Once `squeue --me` shows `sample` in R (RUNNING):
+
+```bash
+scancel "$SAMPLE_JOB"
+sacct -X -S "$SINCE" -j "$SAMPLE_JOB,$POST_JOB" --format=JobID,State,ExitCode
+cat "$RUN_DIR/manifest.json"
+```
+
+Expected: `sample` is `failed` with `terminated by signal 15 (SIGTERM)`; 
+`postprocess` is `pending`; and sacct shows `CANCELLED` for both `sample` 
+and `postprcess`. `result.json` is not written.
+
+**Result (2026-12-14, Slurm 23.11.9): passed.** Cancelling `sample` delivered `SIGTERM`
+(`manifest.json` recorded `sample` as `"status": "failed"` with
+`"error": "terminated by signal 15 (SIGTERM)"` and `sacct` showed `CANCELLED`), 
+while the dependent postprocess job (`--dependency=afterok:... --kill-on-invalid-dep=yes`) ended
+`CANCELLED` in `sacct`, stayed `"pending"` in `manifest.json`, and never produced `result.json`.
 
 ## Troubleshooting
 
