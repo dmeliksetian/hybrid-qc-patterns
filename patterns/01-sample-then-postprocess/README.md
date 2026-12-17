@@ -3,8 +3,6 @@
 Status: **implemented for simulator and SQD post-processing.** Chained Slurm scripts, 
 local execution, SIAM Hamiltonian generation, brickwork circuit sampling (`HYBRID_BACKEND`,
 defaulting to `aer`), and SQD configuration recovery + SCI post-processing are in place.
-End-to-end Slurm testbed execution and QPU hardware validation remain to be verified on the
-testbed.
 
 ## Problem
 A QPU (or simulator) produces samples once, and a large classical job consumes them
