@@ -1,8 +1,27 @@
+import argparse
+import json
 from dataclasses import dataclass
+from importlib.metadata import version
+from pathlib import Path
 
 import numpy as np
 from ldpc import BpLsdDecoder
 from scipy.sparse import csc_matrix
+
+from hybrid_patterns.checkpoint import atomic_write_json
+from hybrid_patterns.rundir import RunDir
+
+STAGE = "decode"
+DECODER_NAME = "BpLsdDecoder"
+DECODER_SETTINGS = {
+    "max_iter": 30,
+    "bp_method": "minimum_sum",
+    "ms_scaling_factor": 0.625,
+    "schedule": "serial",
+    "random_schedule_seed": 0,
+    "lsd_order": 0,
+    "lsd_method": "LSD_0",
+}
 
 
 @dataclass(frozen=True)
@@ -155,17 +174,7 @@ def _calibrate_from_stats(
 
 
 def _get_decoder(model: TannerModel, base_probs: np.ndarray) -> BpLsdDecoder:
-    return BpLsdDecoder(
-        pcm=model.H,
-        error_channel=base_probs,
-        max_iter=30,
-        bp_method="minimum_sum",
-        ms_scaling_factor=0.625,
-        schedule="serial",
-        random_schedule_seed=0,
-        lsd_order=0,
-        lsd_method="LSD_0",
-    )
+    return BpLsdDecoder(model.H, error_channel=base_probs, **DECODER_SETTINGS)
 
 
 def _decode(
@@ -183,3 +192,139 @@ def _decode(
 
     errors = int(np.sum(preds != observables))
     return errors, shots
+
+
+def _load_manifest(run: RunDir):
+    with open(run.path / "chunks.json", "r", encoding="utf-8") as f:
+        chunks = json.load(f)
+    d, r, p = int(chunks[0]["d"]), int(chunks[0]["r"]), float(chunks[0]["p"])
+    for c in chunks:
+        if (int(c["d"]), int(c["r"]), float(c["p"])) != (d, r, p):
+            raise ValueError(f"Mixed config in chunks.json: expected {(d, r, p)}, got {c}")
+    return chunks, d, r, p
+
+
+def _load_aer_chunk(path: Path):
+    with np.load(path) as data:
+        return data["detectors"], data["observables"]
+
+
+def _decode_chunk(
+    run: RunDir,
+    decod: BpLsdDecoder,
+    model: TannerModel,
+    chunk: dict,
+    ldpc_ver: str,
+) -> tuple[int, int]:
+    """Decode chunk `i` and atomically write `out/{i}.json`."""
+    chunk_id = int(chunk["chunk_id"])
+    with run.stage(STAGE, task=chunk_id):
+        dets, obs = _load_aer_chunk(run.path / "shots" / f"{chunk_id}.npz")
+        errors, shots = _decode(decod, model, dets, obs)
+
+        payload = {
+            "chunk_id": chunk_id,
+            "d": int(chunk["d"]),
+            "r": int(chunk["r"]),
+            "p": float(chunk["p"]),
+            "seed": int(chunk["seed"]),
+            "shots": shots,
+            "logical_failures": errors,
+            "ler": errors / shots,
+            "decoder": DECODER_NAME,
+            "decoder_package": "ldpc",
+            "decoder_version": ldpc_ver,
+            "settings": DECODER_SETTINGS,
+        }
+        atomic_write_json(run.path / "out" / f"{chunk_id}.json", payload)
+    return errors, shots
+
+
+def cmd_calibrate(args: argparse.Namespace, run: RunDir) -> None:
+    chunks, d, r, _ = _load_manifest(run)
+    model = _build_tanner_graph(d, r)
+
+    with run.stage("calibrate"):
+        stats_list = []
+        for c in chunks[: args.max_chunks]:
+            dets, _ = _load_aer_chunk(run.path / "shots" / f"{c['chunk_id']}.npz")
+            stats_list.append(_chunk_stats(dets, model.endpoints))
+        probs = _calibrate_from_stats(stats_list, model)
+        np.savez(run.path / args.calib, probs=probs)
+
+
+def cmd_decode(args: argparse.Namespace, run: RunDir) -> None:
+    chunks, d, r, _ = _load_manifest(run)
+    if args.chunk_id is not None:
+        selected = [c for c in chunks if int(c["chunk_id"]) == args.chunk_id]
+        if not selected:
+            raise ValueError(f"chunk_id {args.chunk_id} not found in chunks.json")
+    else:
+        selected = chunks[args.task_id :: args.num_tasks]
+
+    model = _build_tanner_graph(d, r)
+    probs = np.load(run.path / args.calib)["probs"]
+    decod = _get_decoder(model, probs)
+    ldpc_ver = version("ldpc")
+    (run.path / "out").mkdir(parents=True, exist_ok=True)
+
+    for chunk in selected:
+        _decode_chunk(run, decod, model, chunk, ldpc_ver)
+
+
+def cmd_collect(args: argparse.Namespace, run: RunDir) -> None:
+    _, d, r, p = _load_manifest(run)
+    with run.stage("collect"):
+        files = sorted((run.path / "out").glob("*.json"))
+        if not files:
+            raise FileNotFoundError(f"No chunk outputs in {run.path / 'out'}")
+
+        total_err, total_shots = 0, 0
+        for fp in files:
+            with open(fp, "r", encoding="utf-8") as f:
+                res = json.load(f)
+            total_err += int(res["logical_failures"])
+            total_shots += int(res["shots"])
+
+        ler = total_err / total_shots
+        summary = {
+            "d": d,
+            "r": r,
+            "p": p,
+            "shots": total_shots,
+            "logical_failures": total_err,
+            "ler": ler,
+            "decoder": DECODER_NAME,
+            "decoder_version": version("ldpc"),
+            "settings": DECODER_SETTINGS,
+        }
+        atomic_write_json(run.path / args.summary, summary)
+        print(f"d={d} r={r} p={p} errors={total_err}/{total_shots} ler={ler:.6f}")
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run-dir", required=True)
+    parser.add_argument(
+        "--mode",
+        choices=["all", "calibrate", "decode", "collect"],
+        default="all",
+    )
+    parser.add_argument("--calib", default="calib.npz")
+    parser.add_argument("--max-chunks", type=int, default=20)
+    parser.add_argument("--chunk-id", type=int, default=None)
+    parser.add_argument("--task-id", type=int, default=0)
+    parser.add_argument("--num-tasks", type=int, default=1)
+    parser.add_argument("--summary", default="summary.json")
+    args = parser.parse_args(argv)
+
+    run = RunDir(args.run_dir)
+    if args.mode in ("all", "calibrate"):
+        cmd_calibrate(args, run)
+    if args.mode in ("all", "decode"):
+        cmd_decode(args, run)
+    if args.mode in ("all", "collect"):
+        cmd_collect(args, run)
+
+if __name__ == "__main__":
+    main()
