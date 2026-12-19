@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 
 import numpy as np
+from ldpc import BpLsdDecoder
 from scipy.sparse import csc_matrix
 
 
@@ -151,3 +152,17 @@ def _calibrate_from_stats(
             c_edges[e_idx] = c_each
 
     return np.clip(0.5 * (1.0 - c_edges), p_min, p_max)
+
+
+def _get_decoder(model: TannerModel, base_probs: np.ndarray) -> BpLsdDecoder:
+    return BpLsdDecoder(
+        pcm=model.H,
+        error_channel=base_probs,
+        max_iter=30,
+        bp_method="minimum_sum",
+        ms_scaling_factor=0.625,
+        schedule="serial",
+        random_schedule_seed=0,
+        lsd_order=0,
+        lsd_method="LSD_0",
+    )

@@ -122,14 +122,16 @@ chunk is re-run by resubmitting its task and then collect.
   |---|---|---|---|---|---|---|
   | pymatching             | pymatching 2.4.0 | Apache-2.0 |   275,259 shots/s |    3.63 us/shot | LER=0.0029 | per shot |
   | fusion_blossom         | fusion-blossom 0.2.13 | MIT |     9,734 shots/s |  102.74 us/shot | LER=0.0027 | `dynamic_weights` |
-  | bplsd-serial-minsum    | stimbposd 0.2.0 | MIT |     9,307 shots/s |  107.44 us/shot | LER=0.0030 | `log_prob_ratios` |
+  | BpLsdDecoder    | ldpc 2.4.1 | MIT |     9,307 shots/s |  107.44 us/shot | LER=0.0030 | `update_channel_probs` |
 
-  - *Top candidate*: `bplsd-serial-minsum` - BP+LSD with `log_prob_ratios` for continuous soft-LLR decoding.
+  - *Top candidate*: `BpLsdDecoder` - BP(minsum)+LSD with `update_channel_probs` for continuous soft-LLR decoding.
   - *Runner up*: `fusion_blossom` - exact MWPM with `dynamic_weights` for integer-scaled soft-LLR decoding.
   - *Reproducibility*
   ```
   git clone https://github.com/marcosj/QECathlon
   cd QECathlon
+  python -m venv .venv
+  source .venv/bin/activate
   pip install -e ".[all]"
   python -m qecathlon --code repetition
   python -m qecathlon --code repetition --aer -d 7 --p 0.01 --shots 32000
