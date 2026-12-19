@@ -103,3 +103,41 @@ def test_calibrate_from_stats_recovers_planted_probs(d: int, r: int):
 
     assert est_probs.shape == true_probs.shape
     assert np.allclose(est_probs, true_probs, atol=0.004)
+
+
+def test_decode_chunk_corrects_single_errors():
+    model = decode._build_tanner_graph(3, 1)
+    probs = np.full(len(model.endpoints), 0.01, dtype=np.float64)
+    decod = decode._get_decoder(model, probs)
+
+    # Shots: no error, q0@t0, q0@t1, q1@t0, anc0 time, D0-D3 hook
+    dets = np.array(
+        [
+            [0, 0, 0, 0],
+            [1, 0, 0, 0],
+            [0, 0, 1, 0],
+            [1, 1, 0, 0],
+            [1, 0, 1, 0],
+            [1, 0, 0, 1],
+        ],
+        dtype=np.uint8,
+    )
+    obs = np.array([0, 1, 1, 0, 0, 0], dtype=np.uint8)
+
+    errors, shots = decode._decode(decod, model, dets, obs)
+    assert shots == 6
+    assert errors == 0
+
+
+def test_decode_chunk_counts_logical_errors():
+    model = decode._build_tanner_graph(3, 1)
+    probs = np.full(len(model.endpoints), 0.01, dtype=np.float64)
+    decod = decode._get_decoder(model, probs)
+
+    # Undetectable logical flip (zero syndrome, flipped observable) -> 1 error
+    dets = np.array([[0, 0, 0, 0], [0, 0, 0, 0]], dtype=np.uint8)
+    obs = np.array([0, 1], dtype=np.uint8)
+
+    errors, shots = decode._decode(decod, model, dets, obs)
+    assert shots == 2
+    assert errors == 1

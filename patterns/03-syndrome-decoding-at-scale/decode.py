@@ -166,3 +166,20 @@ def _get_decoder(model: TannerModel, base_probs: np.ndarray) -> BpLsdDecoder:
         lsd_order=0,
         lsd_method="LSD_0",
     )
+
+
+def _decode(
+    bplsd: BpLsdDecoder,
+    model: TannerModel,
+    dets: np.ndarray,
+    observables: np.ndarray,
+) -> tuple[int, int]:
+    """Decode detector shots with BP(minsum)+LSD and return `(errors, shots)`."""
+    shots = len(dets)
+    preds = np.empty(shots, dtype=np.uint8)
+    for idx in range(shots):
+        e_hat = bplsd.decode(dets[idx])
+        preds[idx] = int((e_hat @ model.obs_vec) & 1)
+
+    errors = int(np.sum(preds != observables))
+    return errors, shots
