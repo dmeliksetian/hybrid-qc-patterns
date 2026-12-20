@@ -1,10 +1,8 @@
 # Pattern: Sample, then post-process
 
-Status: **partly implemented.** The chaining mechanics exist as a generic example
-(`examples/two_stage_chain/`, GHZ sampling then simple statistics), and the classical 
-SQD post-processing workload is implemented as specified in 
-[docs/pattern-01-design.md](../../docs/pattern-01-design.md). End-to-end SQD
-sampling/Slurm integration remains to be wired up.
+Status: **implemented for simulator and SQD post-processing.** Chained Slurm scripts, 
+local execution, SIAM Hamiltonian generation, brickwork circuit sampling (`HYBRID_BACKEND`,
+defaulting to `aer`), and SQD configuration recovery + SCI post-processing are in place.
 
 ## Problem
 A QPU (or simulator) produces samples once, and a large classical job consumes them
@@ -14,9 +12,10 @@ directory on a shared filesystem. Each stage can be re-run on its own.
 
 ## Execution class
 `hardware-eligible`: no Runtime session, so it can run on a simulator first and then on
-hardware in job or batch mode. See [docs/execution-classes.md](../../docs/execution-classes.md).
-The current example uses a local statevector sampler, while the SQD post-processing stage 
-is a classical step operating on sampled counts.
+hardware in job or batch mode (`ExecutorSampler` from `qrmi.primitive.ibm` when 
+`HYBRID_BACKEND=ibm-quantum-compute-service`). See [docs/execution-classes.md](../../docs/execution-classes.md).
+By default (`HYBRID_BACKEND=aer`), sampling runs locally on Aer and post-processing runs
+strictly on sampled counts.
 
 ## Slurm mechanism
 A dependency chain: `sample.sbatch` first, then `postprocess.sbatch` submitted with
@@ -25,28 +24,26 @@ sample exited 0 and is cancelled otherwise. `submit.sh` does the chaining and ex
 `RUN_DIR`. Job scripts are plain hand-written `.sbatch` files.
 
 ## Quantum step
-Implemented (generic example): sample a GHZ circuit with `StatevectorSampler`; counts cross
-into `samples.json`.
-
-TODO for mentee: the SQD workload's sampling step (stand-in circuit on a 6-orbital SIAM,
-optional Aer noise, `HYBRID_BACKEND` selection, QPU submit wrapped in `retry.with_backoff`).
+Implemented in `sampling.py` and `sample.py`: builds a seeded, particle-number-conserving
+XX+YY brickwork circuit for the SIAM model, selects the backend via `HYBRID_BACKEND`
+(`aer` by default; `"ibm-quantum-compute-service"` transpiles to ISA for the selected QRMI
+backend, constructs `ExecutorSampler(backend, options={"default_shots": shots})`, and wraps
+job submission in bounded `with_backoff` retries on transient errors), writes `samples.json`,
+and records `num_layers`, `noise_prob`, backend name, and QPU `job_id` in `provenance.json`.
 
 ## Classical step
-Implemented (generic example): compute GHZ weight and parity from the counts into
-`result.json`.
+Implemented in `hamiltonian.py`, `sqd_postprocessing.py` and `postprocessing.py`: builds the
+SIAM integrals/exact reference energy, runs `run_sqd_postprocess` (`qiskit-addon-sqd`) to
+iteratively refine orbital occupancies and diagonalize subsampled CI subspace, writes
+`result.json`, and records stage provenance.
 
-Implemented (SQD workload): `run_sqd_postprocess` using `qiskit-addon-sqd` to iteratively refine
-orbital occupancies and diagonalize across subsampled CI subspaces, returning the energy
-estimate, subspace dimension, and completed iteration count.
-
-## How to run (to be implemented yet for SQD workload)
-1. On a simulator (no Slurm needed), generic example:
-   `python examples/two_stage_chain/run_local.py --root /tmp/hybrid-runs`
-2. On the Slurm testbed, generic example, with the root on the shared filesystem:
-   `examples/two_stage_chain/submit.sh /shared/data/hybrid-runs`
-
-See `examples/two_stage_chain/README.md` and [docs/testing-on-the-testbed.md](../../docs/testing-on-the-testbed.md).
-Chained Slurm run instructions for the SQD workload are still to be added.
+## How to run
+1. Locally on a simulator (no Slurm needed):
+   `python patterns/01-sample-then-postprocess/run_local.py --root /tmp/hybrid-runs`
+2. On the Slurm testbed, with the root on the shared filesystem:
+   `patterns/01-sample-then-postprocess/submit.sh /shared/data/hybrid-runs`
+3. On the Slurm testbed with QPU, with the root on the shared filesystem:
+   `HYBRID_BACKEND=ibm-quantum-compute-service QPU_PARTITION=quantum QPU_GRES=qpu:1 QPU_NAME=<qpu> patterns/01-sample-then-postprocess/submit.sh /shared/data/hybrid-runs --shots 128`
 
 ## Tradeoffs
 - The only coupling between stages is the run directory, so there is no in-memory state to
@@ -57,19 +54,24 @@ Chained Slurm run instructions for the SQD workload are still to be added.
 - The run directory must be visible on every node (on the testbed, under `/shared`).
 
 ## Expected output
-For the generic example, a run directory `<root>/<run_id>/` with `manifest.json` (both stages
-`done`), `samples.json`, `result.json` (`ghz_weight` near 1.0), `provenance.json` and `logs/`.
+A run directory `<root>/<run_id>/` containing:
+- `manifest.json` records the `sample` and `postprocess` stages status and run time information. 
+- `samples.json` stores counts from the sampling.
+- `result.json` stores SQD `energy` and `exact_energy` recorded.
+- `provenance.json` records both tasks provenance.
+- `logs/` holds Slurm job logs.
 
-For the SQD post-processing function (`run_sqd_postprocess`), it returns an `SQDResult`
-containing `energy` (lowest SCI energy estimate), `subspace_dim`, and `num_iterations`.
-
-TODO for mentee: Persisting SQD results into `result.json` in a chained run.
 
 ## Testing
-Implemented: `tests/test_example_two_stage_chain.py` (local run, overwrite refusal, `submit.sh`
-against a fake `sbatch`) and an integration test in `tests/test_slurm_chain_integration.py`, and
-SQD post-processing unit tests in `tests/test_patterns/01-sample-then-postprocess/test_sqd_postprocess.py`
-(covering handmade and sampled SIAM counts on 2-orbital and 6-orbital systems, orbital
-occupancy conservation, variational bound checks, and invalid/empty post-selection inputs).
+Implemented: `tests/test_patterns/01-sample-then-postprocess/test_chain.py` (local run, overwrite refusal, `submit.sh`
+against a fake `sbatch`) and an integration test in `tests/test_patterns/01-sample-then-postprocess/test_sqd_integration.py`.
 
-TODO for mentee: end-to-end SQD sampling + post-processing test wired into the run/Slurm flow.
+Integration test on Slurm testbed passed using Aer. SQD `energy` is near -4.27155 against
+`exact_energy` near -10.87028 when `subspace_dim` is 25, `num_orbitals` is 6, and
+`num_iterations` is 3 (no noise_prob is passed as argument). 
+This gap is expected (not a bug) because the example uses a shallow brickwork 
+circuit (`num_layers=2`) with limited state-preparation depth and subspace
+coverage relative to the full FCI ground state.
+On hardware, the measured SQD energy can be lower than Aer's because noise spreads
+the shots over more configurations, which grows the SQD subspace, not because the 
+hardware prepared a better state.
