@@ -12,6 +12,7 @@ from importlib import util
 from pathlib import Path
 from types import SimpleNamespace
 
+import hybrid_patterns.retry as retry_mod
 from hybrid_patterns.checkpoint import read_json
 from hybrid_patterns.rundir import RunDir
 
@@ -65,7 +66,9 @@ def test_local_sqd_run_produces_samples_result_and_provenance(tmp_path, monkeypa
 
 
 def test_executor_sampler_transpiles_sets_options_and_retries(monkeypatch, tmp_path):
-    """Hardware path transpiles, passes options.default_shots, retries once, and logs job_id."""
+    """
+    Hardware path transpiles, passes options.default_shots, retries once, and logs job_id.
+    """
     sample_mod = _load_module("pattern01_sample_hw", PATTERN_DIR / "sample.py")
 
     captured: dict[str, object] = {"run_calls": 0, "sleeps": []}
@@ -124,10 +127,15 @@ def test_executor_sampler_transpiles_sets_options_and_retries(monkeypatch, tmp_p
     )
     fake_qrmi = SimpleNamespace(primitives=fake_qrmi_primitives)
 
+    orig_with_backoff = retry_mod.with_backoff
+
+    def _recording_with_backoff(fn, *, sleep=captured["sleeps"].append, **kwargs):
+        return orig_with_backoff(fn, sleep=sleep, **kwargs)
+
     monkeypatch.setitem(sys.modules, "qrmi", fake_qrmi)
     monkeypatch.setitem(sys.modules, "qrmi.primitives", fake_qrmi_primitives)
     monkeypatch.setitem(sys.modules, "qrmi.primitives.ibm", fake_qrmi_ibm)
-    monkeypatch.setattr("hybrid_patterns.retry.time.sleep", lambda d: captured["sleeps"].append(d))
+    monkeypatch.setattr(retry_mod, "with_backoff", _recording_with_backoff)
 
     run = RunDir.create(tmp_path / "runs", ["sample", "postprocess"])
     monkeypatch.setattr(

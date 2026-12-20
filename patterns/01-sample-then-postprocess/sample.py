@@ -138,7 +138,7 @@ def sample_siam_counts(
             two_qubit_depolarizing_prob=two_qubit_depolarizing_prob,
             backend="aer",
         )
-        return counts, "aer"
+        return counts, "aer", None
 
     if selected_backend == "ibm-quantum-compute-service":
         circuit = sampling_mod.build_xx_plus_yy_brickwork_circuit(

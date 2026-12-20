@@ -41,7 +41,11 @@ iteratively refine orbital occupancies and diagonalize subsampled CI subspace, w
 1. Locally on a simulator (no Slurm needed):
    `python patterns/01-sample-then-postprocess/run_local.py --root /tmp/hybrid-runs`
 2. On the Slurm testbed, with the root on the shared filesystem:
+   `export PYTHONPATH=/shared/data/NAME/src`
    `patterns/01-sample-then-postprocess/submit.sh /shared/data/hybrid-runs`
+3. On the Slurm testbed with QPU, with the root on the shared filesystem:
+   `export PYTHONPATH=/shared/data/NAME/src`
+   `HYBRID_BACKEND=ibm-quantum-compute-service QPU_PARTITION=quantum QPU_GRES=qpu:1 QPU_NAME=<qpu-name> patterns/01-sample-then-postprocess/submit.sh /shared/data/hybrid-runs --shots 128`
 
 ## Tradeoffs
 - The only coupling between stages is the run directory, so there is no in-memory state to
