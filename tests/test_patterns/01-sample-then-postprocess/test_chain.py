@@ -71,7 +71,7 @@ def test_executor_sampler_transpiles_sets_options_and_retries(monkeypatch, tmp_p
     """
     sample_mod = _load_module("pattern01_sample_hw", PATTERN_DIR / "sample.py")
 
-    captured: dict[str, object] = {"run_calls": 0, "sleeps": []}
+    captured: dict[str, object] = {"run_calls": 0, "sleeps": [], "seed_transpiler": None}
 
     class _FakeCounts:
         def get_counts(self):
@@ -113,9 +113,13 @@ def test_executor_sampler_transpiles_sets_options_and_retries(monkeypatch, tmp_p
                 raise TimeoutError("transient submit timeout")
             return _FakeJob()
 
+    def _fake_pass_manager(optimization_level, target, seed_transpiler=None):
+        captured["seed_transpiler"] = seed_transpiler
+        return _FakePassManager()
+
     monkeypatch.setattr(
         "qiskit.transpiler.preset_passmanagers.generate_preset_pass_manager",
-        lambda optimization_level, target: _FakePassManager(),
+        _fake_pass_manager,
     )
     fake_qrmi_ibm = SimpleNamespace(
         ExecutorSampler=_FakeExecutorSampler,
@@ -153,6 +157,8 @@ def test_executor_sampler_transpiles_sets_options_and_retries(monkeypatch, tmp_p
             "16",
             "--noise-prob",
             "0.01",
+            "--seed",
+            "42"
         ],
     )
     monkeypatch.setenv("HYBRID_BACKEND", "ibm-quantum-compute-service")
@@ -162,12 +168,13 @@ def test_executor_sampler_transpiles_sets_options_and_retries(monkeypatch, tmp_p
     assert captured["options"] == {"default_shots": 16}
     assert captured["run_calls"] == 2
     assert captured["sleeps"] == [1.0]
+    assert captured["seed_transpiler"] == 42
 
     prov = read_json(run.provenance_path)["sample"]
     assert prov["backend"] == "ibm_test_qpu"
     assert prov["job_id"] == "qrmi-job-42"
     assert prov["num_layers"] == 2
-    assert prov["noise_prob"] == 0.01
+    assert prov["noise_prob"] is None
 
 
 def test_submit_sh_against_fake_sbatch(tmp_path):
