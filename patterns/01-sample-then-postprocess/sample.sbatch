@@ -10,7 +10,7 @@
 set -euo pipefail
 
 source /shared/pyenv/bin/activate
-export PYTHONPATH="$SLURM_SUBMIT_DIR:$SLURM_SUBMIT_DIR/../../../src:${PYTHONPATH:-}"
+export PYTHONPATH="$SLURM_SUBMIT_DIR/../../src:${PYTHONPATH:-}"
 export HYBRID_BACKEND="${HYBRID_BACKEND:-aer}"
 
 # RUN_DIR is exported by submit.sh

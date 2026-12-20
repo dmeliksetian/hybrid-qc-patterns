@@ -20,10 +20,11 @@ export RUN_DIR
 SAMPLE_ARGS=(--partition="$PARTITION")
 POST_ARGS=(--partition="$PARTITION")
 if [ "${HYBRID_BACKEND:-aer}" = "ibm-quantum-compute-service" ]; then
-    SAMPLE_ARGS=(--partition="$QPU_PARTITION" --gres="$QPU_GRES")
-    if [ -n "$QPU_NAME" ]; then
-        SAMPLE_ARGS+=(--qpu="$QPU_NAME")
+    if [ -z "$QPU_NAME" ]; then
+        echo "usage: QPU_NAME=<qpu> HYBRID_BACKEND=ibm-quantum-compute-service $0 ROOT [sample.py args...]" >&2
+        exit 2
     fi
+    SAMPLE_ARGS=(--partition="$QPU_PARTITION" --gres="$QPU_GRES" --qpu="$QPU_NAME")
 fi
 
 SAMPLE=$(sbatch --parsable "${SAMPLE_ARGS[@]}" \

@@ -71,6 +71,7 @@ def _sample_with_executor_sampler(
     circuit: Any,
     shots: int,
     *,
+    seed: int | None = None,
     attempts: int = 3,
     base_delay: float = 1.0,
 ) -> tuple[dict[str, int], str, str | None]:
@@ -91,6 +92,7 @@ def _sample_with_executor_sampler(
     isa_circuit = generate_preset_pass_manager(
         optimization_level=1,
         target=backend.target,
+        seed_transpiler=seed,
     ).run(circuit)
 
     sampler = ExecutorSampler(backend, options={"default_shots": shots})
@@ -147,7 +149,7 @@ def sample_siam_counts(
             num_layers=num_layers,
             seed=seed,
         )
-        return _sample_with_executor_sampler(circuit, shots=shots)
+        return _sample_with_executor_sampler(circuit, shots=shots, seed=seed)
 
     raise ValueError(f"Unsupported HYBRID_BACKEND: {selected_backend!r}")
 
@@ -184,13 +186,14 @@ def main(argv: list[str] | None = None) -> None:
             seed=args.seed,
             two_qubit_depolarizing_prob=args.noise_prob,
         )
+        effective_noise_prob = args.noise_prob if backend_name == "aer" else None
         atomic_write_json(
             run.samples_path,
             {
                 "num_orbitals": args.num_orbitals,
                 "nelec": [args.n_alpha, args.n_beta],
                 "num_layers": args.num_layers,
-                "noise_prob": args.noise_prob,
+                "noise_prob": effective_noise_prob,
                 "shots": args.shots,
                 "backend": backend_name,
                 "job_id": job_id,
@@ -202,7 +205,7 @@ def main(argv: list[str] | None = None) -> None:
             "seed": args.seed,
             "num_orbitals": args.num_orbitals,
             "num_layers": args.num_layers,
-            "noise_prob": args.noise_prob,
+            "noise_prob": effective_noise_prob,
             "shots": args.shots,
         }
         if job_id is not None:

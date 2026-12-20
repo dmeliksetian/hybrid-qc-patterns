@@ -22,7 +22,9 @@ This page only lists what matters for this repo; the cluster's own docs cover th
 > tests Pattern 1 workflow (`test_sqd_chain_runs_in_order` and `test_sqd_failed_sample_cancels_postprocess`).
 > The manual SIGTERM check has a separate result below.
 > 
-> Validation of the QPU path and v0.4.0 (Python 3.13) is pending.
+> Pattern 1 (SQD, 2026-12-20): `ibm_fez`, 128 shots (`quantum` sample, `normal` postprocess), 
+> SQD energy `-3.236068` (subspace dim 16) and SQD energy `-8.40` (subspace dim 66)
+> Validation of the QPU path and v0.4.0 (Python 3.13) for remaining patterns is pending.
 
 ## Important points
 

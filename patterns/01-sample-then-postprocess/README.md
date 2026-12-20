@@ -41,11 +41,9 @@ iteratively refine orbital occupancies and diagonalize subsampled CI subspace, w
 1. Locally on a simulator (no Slurm needed):
    `python patterns/01-sample-then-postprocess/run_local.py --root /tmp/hybrid-runs`
 2. On the Slurm testbed, with the root on the shared filesystem:
-   `export PYTHONPATH=/shared/data/NAME/src`
    `patterns/01-sample-then-postprocess/submit.sh /shared/data/hybrid-runs`
 3. On the Slurm testbed with QPU, with the root on the shared filesystem:
-   `export PYTHONPATH=/shared/data/NAME/src`
-   `HYBRID_BACKEND=ibm-quantum-compute-service QPU_PARTITION=quantum QPU_GRES=qpu:1 QPU_NAME=<qpu-name> patterns/01-sample-then-postprocess/submit.sh /shared/data/hybrid-runs --shots 128`
+   `HYBRID_BACKEND=ibm-quantum-compute-service QPU_PARTITION=quantum QPU_GRES=qpu:1 QPU_NAME=<qpu> patterns/01-sample-then-postprocess/submit.sh /shared/data/hybrid-runs --shots 128`
 
 ## Tradeoffs
 - The only coupling between stages is the run directory, so there is no in-memory state to
@@ -70,6 +68,10 @@ against a fake `sbatch`) and an integration test in `tests/test_patterns/01-samp
 
 Integration test on Slurm testbed passed using Aer. SQD `energy` is near -4.27155 against
 `exact_energy` near -10.87028 when `subspace_dim` is 25, `num_orbitals` is 6, and
-`num_iterations` is 3. This gap is expected (not a bug) because the example uses a shallow
-brickwork circuit (`num_layers=2`) with limited state-preparation depth and subspace
+`num_iterations` is 3 (no noise_prob is passed as argument). 
+This gap is expected (not a bug) because the example uses a shallow brickwork 
+circuit (`num_layers=2`) with limited state-preparation depth and subspace
 coverage relative to the full FCI ground state.
+On hardware, the measured SQD energy can be lower than Aer's because noise spreads
+the shots over more configurations, which grows the SQD subspace, not because the 
+hardware prepared a better state.
