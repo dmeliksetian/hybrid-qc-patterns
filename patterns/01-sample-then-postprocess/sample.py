@@ -36,24 +36,26 @@ def _load_local_module(module_name: str, filename: str) -> Any:
     return module
 
 
-def _build_executor_sampler(default_shots: int) -> Any:
+def _select_qrmi_resource(service: Any) -> Any:
     """
-    Construct an IBM QRMI ExecutorSampler with `default_shots` set explicitly.
+    Select a QRMI resource by QRMI_RESOURCE_ID or the first available resource.
     """
-    from qrmi.primitives.ibm import ExecutorSampler  # type: ignore[import-not-found]
+    resources = service.resources()
+    if not resources:
+        raise ValueError("No quantum resource is available.")
+    wanted_id = os.environ.get("QRMI_RESOURCE_ID", "").strip()
+    if wanted_id:
+        for res in resources:
+            if str(res.resource_id()) == wanted_id:
+                return res
+        raise ValueError(f"Requested QRMI_RESOURCE_ID not found: {wanted_id!r}")
+    return resources[0]
 
-    return ExecutorSampler(default_shots=default_shots)
 
-
-def _sample_with_executor_sampler(
-    circuit: Any,
-    shots: int,
-) -> dict[str, int]:
+def _extract_counts(pub_result: Any) -> dict[str, int]:
     """
-    Run `circuit` on `ExecutorSampler` (`qrmi.primitives.ibm`) and return counts.
+    Extract bitstring counts from a Sampler PUB result.
     """
-    sampler = _build_executor_sampler(default_shots=shots)
-    pub_result = sampler.run([circuit]).result()[0]
     data_bin = pub_result.data
     if hasattr(data_bin, "meas"):
         raw_counts = data_bin.meas.get_counts()
@@ -63,6 +65,45 @@ def _sample_with_executor_sampler(
         first_attr = next(iter(vars(data_bin)))
         raw_counts = getattr(data_bin, first_attr).get_counts()
     return {str(bitstring): int(count) for bitstring, count in raw_counts.items()}
+
+
+def _sample_with_executor_sampler(
+    circuit: Any,
+    shots: int,
+    *,
+    attempts: int = 3,
+    base_delay: float = 1.0,
+) -> tuple[dict[str, int], str, str | None]:
+    """
+    Transpile and run `circuit` on QRMI ExecutorSampler with bounded retry.
+    """
+    from qiskit.transpiler.preset_passmanagers import generate_preset_pass_manager
+    from qrmi.primitives import QRMIService
+    from qrmi.primitives.ibm import ExecutorSampler, get_backend
+
+    from hybrid_patterns.retry import with_backoff
+
+    service = QRMIService()
+    resource = _select_qrmi_resource(service)
+    backend = get_backend(resource)
+    backend_name = str(getattr(backend, "name", resource.resource_id()))
+
+    isa_circuit = generate_preset_pass_manager(
+        optimization_level=1,
+        target=backend.target,
+    ).run(circuit)
+
+    sampler = ExecutorSampler(backend, options={"default_shots": shots})
+
+    # Retry submission only (not result()/polling) to avoid double-submitting a QPU job.
+    job = with_backoff(
+        lambda: sampler.run([isa_circuit]),
+        attempts=attempts,
+        base_delay=base_delay,
+    )
+    job_id = str(job.job_id()) if callable(getattr(job, "job_id", None)) else None
+    pub_result = job.result()[0]
+    return _extract_counts(pub_result), backend_name, job_id
 
 
 def sample_siam_counts(
@@ -106,8 +147,7 @@ def sample_siam_counts(
             num_layers=num_layers,
             seed=seed,
         )
-        counts = _sample_with_executor_sampler(circuit, shots=shots)
-        return counts, "ibm-quantum-compute-service"
+        return _sample_with_executor_sampler(circuit, shots=shots)
 
     raise ValueError(f"Unsupported HYBRID_BACKEND: {selected_backend!r}")
 
@@ -135,7 +175,7 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(f"{run.samples_path} exists; pass --force to overwrite")
 
     with run.stage(STAGE):
-        counts, backend_name = sample_siam_counts(
+        counts, backend_name, job_id = sample_siam_counts(
             num_orbitals=args.num_orbitals,
             n_alpha=args.n_alpha,
             n_beta=args.n_beta,
@@ -150,19 +190,24 @@ def main(argv: list[str] | None = None) -> None:
                 "num_orbitals": args.num_orbitals,
                 "nelec": [args.n_alpha, args.n_beta],
                 "num_layers": args.num_layers,
+                "noise_prob": args.noise_prob,
                 "shots": args.shots,
                 "backend": backend_name,
+                "job_id": job_id,
                 "counts": counts,
             },
         )
-        record_stage(
-            run.provenance_path,
-            STAGE,
-            backend=backend_name,
-            seed=args.seed,
-            num_orbitals=args.num_orbitals,
-            shots=args.shots,
-        )
+        provenance_extra: dict[str, Any] = {
+            "backend": backend_name,
+            "seed": args.seed,
+            "num_orbitals": args.num_orbitals,
+            "num_layers": args.num_layers,
+            "noise_prob": args.noise_prob,
+            "shots": args.shots,
+        }
+        if job_id is not None:
+            provenance_extra["job_id"] = job_id
+        record_stage(run.provenance_path, STAGE, **provenance_extra)
 
 
 if __name__ == "__main__":

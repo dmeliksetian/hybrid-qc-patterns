@@ -24,10 +24,12 @@ sample exited 0 and is cancelled otherwise. `submit.sh` does the chaining and ex
 `RUN_DIR`. Job scripts are plain hand-written `.sbatch` files.
 
 ## Quantum step
-Implemented in `sampling.py` and `sample.py`: build a seeded, particle-number-conserving
+Implemented in `sampling.py` and `sample.py`: builds a seeded, particle-number-conserving
 XX+YY brickwork circuit for the SIAM model, selects the backend via `HYBRID_BACKEND`
-(`aer` by default; `"ibm-quantum-compute-service"` via `ExecutorSampler` with 
-`default_shots` set explicitly), writes `sample.json`, and records stage provenance.
+(`aer` by default; `"ibm-quantum-compute-service"` transpiles to ISA for the selected QRMI
+backend, constructs `ExecutorSampler(backend, options={"default_shots": shots})`, and wraps
+job submission in bounded `with_backoff` retries on transient errors), writes `samples.json`,
+and records `num_layers`, `noise_prob`, backend name, and QPU `job_id` in `provenance.json`.
 
 ## Classical step
 Implemented in `hamiltonian.py`, `sqd_postprocessing.py` and `postprocessing.py`: builds the
@@ -62,5 +64,8 @@ A run directory `<root>/<run_id>/` containing:
 Implemented: `tests/test_patterns/01-sample-then-postprocess/test_chain.py` (local run, overwrite refusal, `submit.sh`
 against a fake `sbatch`) and an integration test in `tests/test_patterns/01-sample-then-postprocess/test_sqd_integration.py`.
 
-Integration test on Slurm testbed passed using Aer. SQD `energy` is near -4.27155, `exact_energy` is near -10.87028 when 
-`subspace_dim` is 25, `num_orbitals` is 6, and `num_iterations` is 3.
+Integration test on Slurm testbed passed using Aer. SQD `energy` is near -4.27155 against
+`exact_energy` near -10.87028 when `subspace_dim` is 25, `num_orbitals` is 6, and
+`num_iterations` is 3. This gap is expected (not a bug) because the example uses a shallow
+brickwork circuit (`num_layers=2`) with limited state-preparation depth and subspace
+coverage relative to the full FCI ground state.

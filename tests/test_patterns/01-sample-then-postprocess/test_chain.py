@@ -64,51 +64,102 @@ def test_local_sqd_run_produces_samples_result_and_provenance(tmp_path, monkeypa
     assert "postprocess" in provenance
 
 
-def test_executor_sampler_sets_default_shots_explicitly(monkeypatch):
-    """
-    `HYBRID_BACKEND=ibm-quantum-compute-service` uses `ExecutorSampler(default_shots=...)`.
-    """
+def test_executor_sampler_transpiles_sets_options_and_retries(monkeypatch, tmp_path):
+    """Hardware path transpiles, passes options.default_shots, retries once, and logs job_id."""
     sample_mod = _load_module("pattern01_sample_hw", PATTERN_DIR / "sample.py")
 
-    captured: dict[str, object] = {}
+    captured: dict[str, object] = {"run_calls": 0, "sleeps": []}
 
     class _FakeCounts:
         def get_counts(self):
-            return {"0011": 8, "1100": 8}
+            return {"000011000111": 8, "111000111000": 8}
 
     class _FakeJob:
+        def job_id(self):
+            return "qrmi-job-42"
+
         def result(self):
             return [SimpleNamespace(data=SimpleNamespace(meas=_FakeCounts()))]
 
+    class _FakeResource:
+        def resource_id(self):
+            return "ibm_test_qpu"
+
+    class _FakeService:
+        def resources(self):
+            return [_FakeResource()]
+
+    class _FakeBackend:
+        name = "ibm_test_qpu"
+        target = object()
+
+    class _FakePassManager:
+        def run(self, circuit):
+            captured["transpiled"] = True
+            return circuit
+
     class _FakeExecutorSampler:
-        def __init__(self, *, default_shots: int):
-            captured["default_shots"] = default_shots
+        def __init__(self, backend, *, options):
+            captured["backend"] = getattr(backend, "name", None)
+            captured["options"] = options
 
         def run(self, pubs):
+            captured["run_calls"] = int(captured["run_calls"]) + 1
             captured["num_pubs"] = len(pubs)
+            if captured["run_calls"] == 1:
+                raise TimeoutError("transient submit timeout")
             return _FakeJob()
 
-    fake_qrmi_ibm = SimpleNamespace(ExecutorSampler=_FakeExecutorSampler)
-    fake_qrmi_primitives = SimpleNamespace(ibm=fake_qrmi_ibm)
+    monkeypatch.setattr(
+        "qiskit.transpiler.preset_passmanagers.generate_preset_pass_manager",
+        lambda optimization_level, target: _FakePassManager(),
+    )
+    fake_qrmi_ibm = SimpleNamespace(
+        ExecutorSampler=_FakeExecutorSampler,
+        get_backend=lambda resource: _FakeBackend(),
+    )
+    fake_qrmi_primitives = SimpleNamespace(
+        QRMIService=_FakeService,
+        ibm=fake_qrmi_ibm,
+    )
     fake_qrmi = SimpleNamespace(primitives=fake_qrmi_primitives)
 
     monkeypatch.setitem(sys.modules, "qrmi", fake_qrmi)
     monkeypatch.setitem(sys.modules, "qrmi.primitives", fake_qrmi_primitives)
     monkeypatch.setitem(sys.modules, "qrmi.primitives.ibm", fake_qrmi_ibm)
+    monkeypatch.setattr("hybrid_patterns.retry.time.sleep", lambda d: captured["sleeps"].append(d))
 
-    counts, backend = sample_mod.sample_siam_counts(
-        num_orbitals=2,
-        n_alpha=1,
-        n_beta=1,
-        num_layers=1,
-        shots=16,
-        seed=3,
-        backend="ibm-quantum-compute-service",
+    run = RunDir.create(tmp_path / "runs", ["sample", "postprocess"])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "sample.py",
+            "--run-dir",
+            str(run.path),
+            "--num-orbitals",
+            "6",
+            "--num-layers",
+            "2",
+            "--shots",
+            "16",
+            "--noise-prob",
+            "0.01",
+        ],
     )
+    monkeypatch.setenv("HYBRID_BACKEND", "ibm-quantum-compute-service")
+    sample_mod.main()
 
-    assert backend == "ibm-quantum-compute-service"
-    assert captured["default_shots"] == 16
-    assert sum(counts.values()) == 16
+    assert captured["transpiled"] is True
+    assert captured["options"] == {"default_shots": 16}
+    assert captured["run_calls"] == 2
+    assert captured["sleeps"] == [1.0]
+
+    prov = read_json(run.provenance_path)["sample"]
+    assert prov["backend"] == "ibm_test_qpu"
+    assert prov["job_id"] == "qrmi-job-42"
+    assert prov["num_layers"] == 2
+    assert prov["noise_prob"] == 0.01
 
 
 def test_submit_sh_against_fake_sbatch(tmp_path):
