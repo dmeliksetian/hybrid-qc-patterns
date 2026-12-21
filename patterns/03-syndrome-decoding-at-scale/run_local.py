@@ -10,7 +10,7 @@ from pathlib import Path
 from hybrid_patterns.rundir import RunDir
 
 HERE = Path(__file__).resolve().parent
-STAGES = ["generate", "decode"]
+STAGES = ["generate", "calibrate", "decode", "collect"]
 
 
 def run_local(run):

@@ -20,10 +20,16 @@ the pattern is `simulator-only` for the sampling step and hardware is an optiona
 
 ## Workflow
 
-```
- generate ──afterok──▶ decode (array, one task per shot chunk) ──afterany──▶ collect
- (syndromes, split                  each writes out/<i>.json                (checks all chunks,
-  into chunks)                                                               logical error rates)
+```mermaid
+flowchart LR
+    gen["generate<br/>(syndromes -> shots/{i}.npz)"]
+    cal["calibrate<br/>(spin correlations -> calib.npz)"]
+    dec["decode (Slurm array)<br/>(each writes out/{i}.json)"]
+    col["collect<br/>(checks all chunks, LER -> summary.json)"]
+
+    gen -- afterok --> cal
+    cal -- afterok --> dec
+    dec -- afterany --> col
 ```
 
 1. **generate** (one job, or an array over code distances): produce syndrome shots for a code
@@ -127,16 +133,16 @@ chunk is re-run by resubmitting its task and then collect.
   - *Top candidate*: `BpLsdDecoder` - BP(minsum)+LSD with `update_channel_probs` for continuous soft-LLR decoding.
   - *Runner up*: `fusion_blossom` - exact MWPM with `dynamic_weights` for integer-scaled soft-LLR decoding.
   - *Reproducibility*
-  ```
-  git clone https://github.com/marcosj/QECathlon
-  cd QECathlon
-  python -m venv .venv
-  source .venv/bin/activate
-  pip install -e ".[all]"
-  python -m qecathlon --code repetition
-  python -m qecathlon --code repetition --aer -d 7 --p 0.01 --shots 32000
-  ls results
-  ```
+    ```
+    git clone https://github.com/marcosj/QECathlon
+    cd QECathlon
+    python -m venv .venv
+    source .venv/bin/activate
+    pip install -e ".[all]"
+    python -m qecathlon --code repetition
+    python -m qecathlon --code repetition --aer -d 7 --p 0.01 --shots 32000
+    ls results
+    ```
 
 - **Syndrome source and format.**
   - **Simulator**: AerSimulator(method="stabilizer") with SI1000 noise and deterministic per-chunk seeds
@@ -144,16 +150,31 @@ chunk is re-run by resubmitting its task and then collect.
   - **Output format**: compressed .npz chunks.
     - **Schema**: detectors, observables, final_data, soft_llrs (optional).
     - **Chunk size:** `5,000` shots/chunk (10 chunks for `50,000` shots total; a few MB per chunk on disk/RAM).
-- **Hardware path (unverified; optional extra).**
-  - Dynamic repetition-code circuits (`measure` + `reset`) are supported in **Job** and **Batch** mode on Open
-    Plan Heron and fake backends, according to API docs, but no hardware job has been executed for this pattern yet.
-  - *Verification steps*: Submit one small repetition-code circuit (e.g., `d=3, r=2, 100 shots`) in Job mode
-    (`Sampler(mode=backend)`) on an Open Plan Heron backend and record 
-    **backend name, job mode, date, and IBM Quantum job ID**
-    (expected to use only a few seconds of the ~10 min / 28-day Open Plan budget, as it takes seconds on CPU).
-  - `qrmi`'s `ExecutorSampler` is unverified, hardware remains optional. Searching
-    `grep -rn "ExecutorSampler\|executor_sampler" slurm-qiskit-cluster/shared/qrmi` returned no matches.
-- **Scope.** Repetition code only at first; surface code, up to distance 5, can be added later.
+- **Noise-agnostic priors**
+  - The `calibrate` stage estimates edge priors empirically from detector spin correlations (no analytical DEM needed), so it works identically on simulated and QPU noise.
+  - *Reproducibility*
+    ```bash
+    git clone https://github.com/marcosj/qpu_priors
+    cd qpu_priors
+    python -m venv .venv
+    source .venv/bin/activate
+    pip install -r requirements.txt
+    python priors.py
+    ```
+
+- **Hardware path (verified; optional extra)**
+  - Dynamic repetition-code circuits (`measure` + `reset`) are supported in **Job** and **Batch** mode on Open Plan Heron and fake backends, using the `Executor` primitive with a custom program.
+  - `qrmi`'s `ExecutorSampler` is unverified; hardware remains optional.
+  - *Reproducibility*
+    ```bash
+    git clone https://github.com/marcosj/iq2llr
+    cd iq2llr
+    python -m venv .venv
+    source .venv/bin/activate
+    pip install -r requirements.txt
+    python qpu.py -d 5 -r 4 --shots 16 -o data/rep_d5_r4.npz
+    python viz.py data/rep_d5_r4.npz
+    ```- **Scope.** Repetition code only at first; surface code, up to distance 5, can be added later.
 
 ## Out of scope
 Real-time or low-latency decoding, full surface-code experiments, sessions, and claims about
