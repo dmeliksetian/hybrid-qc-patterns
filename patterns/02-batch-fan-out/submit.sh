@@ -10,6 +10,21 @@ cd "$(dirname "$0")"
 CHUNK_SIZE=${2:-5}
 PARTITION=${PARTITION:-normal}
 
+REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || true)
+if [ -n "$REPO_ROOT" ]; then
+    HYBRID_GIT_COMMIT=$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || true)
+    if [ -n "$HYBRID_GIT_COMMIT" ]; then
+        export HYBRID_GIT_COMMIT
+        if STATUS_OUT=$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null); then
+            if [ -n "$STATUS_OUT" ]; then
+                export HYBRID_GIT_DIRTY=1
+            else
+                export HYBRID_GIT_DIRTY=0
+            fi
+        fi
+    fi
+fi
+
 RUN_SETUP=$(PYTHONPATH=../../src python -c '
 import sys
 from math import ceil
@@ -30,19 +45,6 @@ print(ceil(len(grid["points"]) / chunk_size), run.path)' "$ROOT" "$CHUNK_SIZE")
 read -r NUM_TASKS RUN_DIR <<< "$RUN_SETUP"
 # Exported, not --export=ALL,...: see examples/two_stage_chain/submit.sh.
 export RUN_DIR NUM_TASKS
-
-REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || true)
-if [ -n "$REPO_ROOT" ]; then
-    HYBRID_GIT_COMMIT=$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || true)
-    if [ -n "$HYBRID_GIT_COMMIT" ]; then
-        export HYBRID_GIT_COMMIT
-        if [ -n "$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null || true)" ]; then
-            export HYBRID_GIT_DIRTY=1
-        else
-            export HYBRID_GIT_DIRTY=0
-        fi
-    fi
-fi
 
 # Array tasks 0..NUM_TASKS-1; %4 caps how many run at once.
 WORK=$(sbatch --parsable --partition="$PARTITION" \

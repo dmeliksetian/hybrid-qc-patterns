@@ -2,6 +2,7 @@ import json
 import signal
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -471,3 +472,20 @@ def test_provenance_git_non_git_dir_records_error(tmp_path, monkeypatch):
     assert rec["git_commit"] is None
     assert rec["git_dirty"] is None
     assert isinstance(rec["git_error"], str) and rec["git_error"]
+
+
+def test_provenance_git_default_lookup_matches_head(monkeypatch):
+    monkeypatch.delenv("HYBRID_GIT_COMMIT", raising=False)
+    monkeypatch.delenv("HYBRID_GIT_DIRTY", raising=False)
+
+    repo_root = Path(__file__).resolve().parents[1]
+    expected_sha = subprocess.check_output(
+        ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+        text=True,
+    ).strip()
+
+    rec = provenance.collect(stage="sample")
+
+    assert rec["git_commit"] == expected_sha
+    assert rec["git_error"] is None
+    assert isinstance(rec["git_dirty"], bool)
