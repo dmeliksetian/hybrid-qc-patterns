@@ -15,6 +15,19 @@ RUN_DIR=$(PYTHONPATH=../../src python -m hybrid_patterns.rundir new "$ROOT" samp
 # slurmd on the testbed with "clone: Operation not permitted".)
 export RUN_DIR
 
+REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || true)
+if [ -n "$REPO_ROOT" ]; then
+    HYBRID_GIT_COMMIT=$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || true)
+    if [ -n "$HYBRID_GIT_COMMIT" ]; then
+        export HYBRID_GIT_COMMIT
+        if [ -n "$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null || true)" ]; then
+            export HYBRID_GIT_DIRTY=1
+        else
+            export HYBRID_GIT_DIRTY=0
+        fi
+    fi
+fi
+
 SAMPLE=$(sbatch --parsable --partition="$PARTITION" \
     --output="$RUN_DIR/logs/%j-sample.out" \
     sample.sbatch "${@:2}")

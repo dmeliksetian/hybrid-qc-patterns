@@ -32,6 +32,8 @@ ENV_KEYS = (
     "SLURM_ARRAY_JOB_ID",
     "SLURM_ARRAY_TASK_ID",
     "HYBRID_BACKEND",
+    "HYBRID_GIT_COMMIT",
+    "HYBRID_GIT_DIRTY",
 )
 
 
@@ -42,18 +44,59 @@ def _version(name):
         return None
 
 
-def _git_commit(repo_dir):
+def _default_repo_dir() -> Path | None:
+    """Best-effort repo root containing this package (for local runs)."""
+    here = Path(__file__).resolve()
+    for parent in (here.parent, *here.parents):
+        if (parent / ".git").exists():
+            return parent
+    return None
+
+
+def _run_git(repo_dir: Path, *args: str) -> tuple[str | None, str | None]:
     try:
-        out = subprocess.run(
-            ["git", "-C", str(repo_dir), "rev-parse", "HEAD"],
+        proc = subprocess.run(
+            ["git", "-C", str(repo_dir), *args],
             capture_output=True,
             text=True,
             timeout=5,
             check=False,
         )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return out.stdout.strip() or None if out.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError) as exc:
+        return None, f"{type(exc).__name__}: {exc}"
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or f"git exited {proc.returncode}").strip()
+        return None, err
+    return proc.stdout.strip(), None
+
+
+def _git_state(repo_dir=None) -> tuple[str | None, bool | None, str | None]:
+    """Return (commit, dirty, error). Prefers HYBRID_GIT_COMMIT / HYBRID_GIT_DIRTY."""
+    env_commit = os.environ.get("HYBRID_GIT_COMMIT", "").strip()
+    env_dirty_raw = os.environ.get("HYBRID_GIT_DIRTY", "").strip().lower()
+    if env_commit:
+        dirty: bool | None
+        if env_dirty_raw in {"1", "true", "yes", "dirty"}:
+            dirty = True
+        elif env_dirty_raw in {"0", "false", "no", "clean"}:
+            dirty = False
+        else:
+            dirty = None
+        return env_commit, dirty, None
+
+    target_dir = Path(repo_dir) if repo_dir else _default_repo_dir()
+    if target_dir is None:
+        return None, None, "not a git repository (no .git ancestor found)"
+
+    commit, err = _run_git(target_dir, "rev-parse", "HEAD")
+    if err or not commit:
+        return None, None, err or "empty git rev-parse HEAD output"
+
+    status_out, status_err = _run_git(target_dir, "status", "--porcelain")
+    if status_err:
+        return commit, None, f"git status failed: {status_err}"
+
+    return commit, bool(status_out), None
 
 
 def collect(*, repo_dir=None, **extra):
@@ -64,6 +107,7 @@ def collect(*, repo_dir=None, **extra):
     ``SLURM_*``), and the git commit of ``repo_dir`` if given and readable. Put
     stage-specific facts (backend name, QPU job id, seed) in ``extra``.
     """
+    git_commit, git_dirty, git_error = _git_state(repo_dir)
     record = {
         "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "python": sys.version.split()[0],
@@ -71,7 +115,9 @@ def collect(*, repo_dir=None, **extra):
         "hostname": platform.node(),
         "packages": {name: _version(name) for name in PACKAGES},
         "env": {k: os.environ[k] for k in ENV_KEYS if k in os.environ},
-        "git_commit": _git_commit(repo_dir) if repo_dir else None,
+        "git_commit": git_commit,
+        "git_dirty": git_dirty,
+        "git_error": git_error,
     }
     record.update(extra)
     return record
