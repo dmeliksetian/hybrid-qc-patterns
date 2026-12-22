@@ -187,7 +187,8 @@ def test_submit_sh_against_fake_sbatch(tmp_path):
     fake_sbatch = fake_bin / "sbatch"
     fake_sbatch.write_text(
         "#!/usr/bin/env bash\n"
-        f'echo "$*" >> "{log_file}"\n'
+        f'printf "%s | GIT_COMMIT=%s | GIT_DIRTY=%s\\n" "$*" '
+        f'"${{HYBRID_GIT_COMMIT-}}" "${{HYBRID_GIT_DIRTY-}}" >> "{log_file}"\n'
         'echo "101"\n',
         encoding="utf-8",
     )
@@ -196,6 +197,8 @@ def test_submit_sh_against_fake_sbatch(tmp_path):
     env = os.environ.copy()
     env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
     env["PYTHONPATH"] = str(SRC)
+    env.pop("HYBRID_GIT_COMMIT", None)
+    env.pop("HYBRID_GIT_DIRTY", None)
 
     proc = subprocess.run(
         ["bash", str(PATTERN_DIR / "submit.sh"), str(tmp_path / "runs"), "--shots", "64"],
@@ -205,10 +208,23 @@ def test_submit_sh_against_fake_sbatch(tmp_path):
         env=env,
     )
 
+    assert log_file.exists(), f"stdout={proc.stdout}\nstderr={proc.stderr}"
     invocations = log_file.read_text(encoding="utf-8").splitlines()
     assert len(invocations) == 2
     assert "--dependency=afterok:101" in invocations[1]
     assert "--kill-on-invalid-dep=yes" in invocations[1]
+
+    parsed = []
+    for line in invocations:
+        _, commit_part, dirty_part = [p.strip() for p in line.split("|")]
+        commit = commit_part.split("=", 1)[1]
+        dirty = dirty_part.split("=", 1)[1]
+        parsed.append((commit, dirty))
+
+    assert parsed[0][0] != ""
+    assert parsed[0][0] == parsed[1][0]
+    assert parsed[0][1] in {"0", "1"}
+    assert parsed[1][1] in {"0", "1"}
     assert "run dir:" in proc.stdout
     assert "sample job:" in proc.stdout
     assert "postprocess job:" in proc.stdout

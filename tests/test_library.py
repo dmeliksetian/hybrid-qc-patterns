@@ -2,6 +2,7 @@ import json
 import signal
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -416,3 +417,75 @@ def test_rundir_cli_new_refuses_existing_run_id(tmp_path):
 
 def test_rundir_cli_needs_root_and_a_stage(tmp_path):
     assert _rundir_cli("new", str(tmp_path)).returncode != 0
+
+
+def test_provenance_git_env_override(monkeypatch):
+    monkeypatch.setenv("HYBRID_GIT_COMMIT", "deadbeefcafebabe")
+    monkeypatch.setenv("HYBRID_GIT_DIRTY", "1")
+
+    rec = provenance.collect(stage="sample")
+
+    assert rec["git_commit"] == "deadbeefcafebabe"
+    assert rec["git_dirty"] is True
+    assert rec["git_error"] is None
+    assert rec["env"]["HYBRID_GIT_COMMIT"] == "deadbeefcafebabe"
+    assert rec["env"]["HYBRID_GIT_DIRTY"] == "1"
+
+
+def test_provenance_git_repo_dir_fallback_clean_and_dirty(tmp_path, monkeypatch):
+    monkeypatch.delenv("HYBRID_GIT_COMMIT", raising=False)
+    monkeypatch.delenv("HYBRID_GIT_DIRTY", raising=False)
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "Test User"], cwd=repo, check=True)
+    (repo / "README.md").write_text("hello\n", encoding="utf-8")
+    subprocess.run(["git", "add", "README.md"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=repo, check=True)
+    expected_sha = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=repo, text=True
+    ).strip()
+
+    clean_rec = provenance.collect(repo_dir=repo)
+    assert clean_rec["git_commit"] == expected_sha
+    assert clean_rec["git_dirty"] is False
+    assert clean_rec["git_error"] is None
+
+    (repo / "dirty.txt").write_text("untracked\n", encoding="utf-8")
+    dirty_rec = provenance.collect(repo_dir=repo)
+    assert dirty_rec["git_commit"] == expected_sha
+    assert dirty_rec["git_dirty"] is True
+    assert dirty_rec["git_error"] is None
+
+
+def test_provenance_git_non_git_dir_records_error(tmp_path, monkeypatch):
+    monkeypatch.delenv("HYBRID_GIT_COMMIT", raising=False)
+    monkeypatch.delenv("HYBRID_GIT_DIRTY", raising=False)
+
+    non_repo = tmp_path / "not_a_repo"
+    non_repo.mkdir()
+
+    rec = provenance.collect(repo_dir=non_repo)
+
+    assert rec["git_commit"] is None
+    assert rec["git_dirty"] is None
+    assert isinstance(rec["git_error"], str) and rec["git_error"]
+
+
+def test_provenance_git_default_lookup_matches_head(monkeypatch):
+    monkeypatch.delenv("HYBRID_GIT_COMMIT", raising=False)
+    monkeypatch.delenv("HYBRID_GIT_DIRTY", raising=False)
+
+    repo_root = Path(__file__).resolve().parents[1]
+    expected_sha = subprocess.check_output(
+        ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+        text=True,
+    ).strip()
+
+    rec = provenance.collect(stage="sample")
+
+    assert rec["git_commit"] == expected_sha
+    assert rec["git_error"] is None
+    assert isinstance(rec["git_dirty"], bool)

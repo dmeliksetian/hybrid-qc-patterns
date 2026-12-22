@@ -12,6 +12,21 @@ QPU_PARTITION=${QPU_PARTITION:-quantum}
 QPU_GRES=${QPU_GRES:-qpu:1}
 QPU_NAME=${QPU_NAME:-}
 
+REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || true)
+if [ -n "$REPO_ROOT" ]; then
+    HYBRID_GIT_COMMIT=$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || true)
+    if [ -n "$HYBRID_GIT_COMMIT" ]; then
+        export HYBRID_GIT_COMMIT
+        if STATUS_OUT=$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null); then
+            if [ -n "$STATUS_OUT" ]; then
+                export HYBRID_GIT_DIRTY=1
+            else
+                export HYBRID_GIT_DIRTY=0
+            fi
+        fi
+    fi
+fi
+
 # Run directory: manifest.json plus logs/ (Slurm will not create the --output directory).
 RUN_DIR=$(PYTHONPATH=../../src python -m hybrid_patterns.rundir new "$ROOT" sample postprocess)
 # sbatch passes the submit environment to the job, so the stages see RUN_DIR.
