@@ -3,6 +3,7 @@
 import math
 
 STAGE = "optimize"
+CHECKPOINT_FILE = "checkpoint.json"
 SCHEMA_VERSION = 1
 WORKLOAD = "ry-z-v1"
 DEFAULT_SHOTS = 256
@@ -42,8 +43,31 @@ def _validate_eval_pair(pair, name: str) -> None:
         raise ValueError(f"checkpoint.json {name} must have finite theta and energy")
 
 
+def validate_settings(
+    *,
+    shots: int,
+    seed: int,
+    max_iterations: int,
+    step_size: float,
+    next_theta: float,
+) -> None:
+    """Validate workload settings and parameter value."""
+    if type(shots) is not int or shots <= 0:
+        raise ValueError("shots must be a positive integer")
+    if type(seed) is not int or seed < 0:
+        raise ValueError("seed must be a non-negative integer")
+    if type(max_iterations) is not int or max_iterations <= 0:
+        raise ValueError("max_iterations must be a positive integer")
+    if not _is_finite_number(step_size) or step_size <= 0:
+        raise ValueError("step_size must be a positive finite number")
+    if not _is_finite_number(next_theta):
+        raise ValueError("next_theta must be a finite number")
+
+
 def validate_checkpoint(state, expected_run_id: str) -> dict:
     """Validate checkpoint.json schema, run ID, workload settings, and optimizer state."""
+    if not isinstance(expected_run_id, str) or not expected_run_id:
+        raise ValueError("run_id must be a non-empty string")
     if not isinstance(state, dict) or set(state) != CHECKPOINT_KEYS:
         raise ValueError("checkpoint.json keys do not match expected schema")
     if type(state["schema_version"]) is not int or state["schema_version"] != SCHEMA_VERSION:
@@ -52,20 +76,17 @@ def validate_checkpoint(state, expected_run_id: str) -> dict:
         raise ValueError(f"checkpoint.json run_id does not match {expected_run_id!r}")
     if state["workload"] != WORKLOAD:
         raise ValueError(f"checkpoint.json workload must be {WORKLOAD!r}")
-    if type(state["shots"]) is not int or state["shots"] <= 0:
-        raise ValueError("checkpoint.json shots must be a positive integer")
-    if type(state["seed"]) is not int or state["seed"] < 0:
-        raise ValueError("checkpoint.json seed must be a non-negative integer")
-    if type(state["max_iterations"]) is not int or state["max_iterations"] <= 0:
-        raise ValueError("checkpoint.json max_iterations must be a positive integer")
-    if not _is_finite_number(state["step_size"]) or state["step_size"] <= 0:
-        raise ValueError("checkpoint.json step_size must be a positive finite number")
+    validate_settings(
+        shots=state["shots"],
+        seed=state["seed"],
+        max_iterations=state["max_iterations"],
+        step_size=state["step_size"],
+        next_theta=state["next_theta"],
+    )
 
     completed = state["completed_iterations"]
     if type(completed) is not int or not (0 <= completed <= state["max_iterations"]):
         raise ValueError("checkpoint.json completed_iterations is out of range")
-    if not _is_finite_number(state["next_theta"]):
-        raise ValueError("checkpoint.json next_theta must be a finite number")
     if not isinstance(state["converged"], bool):
         raise ValueError("checkpoint.json converged must be a boolean")
 
@@ -94,8 +115,6 @@ def initial_checkpoint(
     next_theta: float = DEFAULT_INITIAL_THETA,
 ) -> dict:
     """Create and validate an initial iteration-0 checkpoint.json payload."""
-    if not isinstance(run_id, str) or not run_id:
-        raise ValueError("checkpoint.json run_id must be a non-empty string")
     state = {
         "schema_version": SCHEMA_VERSION,
         "run_id": run_id,
