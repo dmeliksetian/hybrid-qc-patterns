@@ -12,6 +12,8 @@ from importlib import util
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 import hybrid_patterns.retry as retry_mod
 from hybrid_patterns.checkpoint import read_json
 from hybrid_patterns.rundir import RunDir
@@ -63,6 +65,8 @@ def test_local_sqd_run_produces_samples_result_and_provenance(tmp_path, monkeypa
     assert "energy" in result and "subspace_dim" in result
     assert "sample" in provenance
     assert "postprocess" in provenance
+    assert "service_crn" not in provenance["sample"]
+    assert "session_id" not in provenance["sample"]
 
 
 def test_executor_sampler_transpiles_sets_options_and_retries(monkeypatch, tmp_path):
@@ -182,6 +186,197 @@ def test_executor_sampler_transpiles_sets_options_and_retries(monkeypatch, tmp_p
     assert prov["noise_prob"] is None
     assert prov["service_crn"] == crn
     assert prov["session_id"] == "batch-job-99"
+
+
+@pytest.mark.parametrize(
+    "crn",
+    [
+        "crn:v1:bluemix:public:quantum-computing:us-east:a/acc:inst::",
+        None,
+    ],
+)
+def test_executor_sampler_service_crn_present_or_null(monkeypatch, tmp_path, crn):
+    """Hardware provenance records service_crn when set and null when unset."""
+    sample_mod = _load_module(
+        f"pattern01_sample_hw_{'set' if crn else 'unset'}",
+        PATTERN_DIR / "sample.py",
+    )
+
+    class _FakeCounts:
+        def get_counts(self):
+            return {"000011000111": 8, "111000111000": 8}
+
+    class _FakeJob:
+        def job_id(self):
+            return "qrmi-job-42"
+
+        def result(self):
+            return [SimpleNamespace(data=SimpleNamespace(meas=_FakeCounts()))]
+
+    class _FakeResource:
+        def resource_id(self):
+            return "ibm_test_qpu"
+
+        def metadata(self):
+            return {"session_id": "batch-job-99", "backend_name": "ibm_test_qpu"}
+
+    class _FakeService:
+        def resources(self):
+            return [_FakeResource()]
+
+    class _FakeBackend:
+        name = "ibm_test_qpu"
+        target = object()
+
+    class _FakePassManager:
+        def run(self, circuit):
+            return circuit
+
+    class _FakeExecutorSampler:
+        def __init__(self, backend, *, options):
+            pass
+
+        def run(self, pubs):
+            return _FakeJob()
+
+    monkeypatch.setattr(
+        "qiskit.transpiler.preset_passmanagers.generate_preset_pass_manager",
+        lambda optimization_level, target, seed_transpiler=None: _FakePassManager(),
+    )
+    fake_qrmi_ibm = SimpleNamespace(
+        ExecutorSampler=_FakeExecutorSampler,
+        get_backend=lambda resource: _FakeBackend(),
+    )
+    fake_qrmi_primitives = SimpleNamespace(
+        QRMIService=_FakeService,
+        ibm=fake_qrmi_ibm,
+    )
+    fake_qrmi = SimpleNamespace(primitives=fake_qrmi_primitives)
+
+    monkeypatch.setitem(sys.modules, "qrmi", fake_qrmi)
+    monkeypatch.setitem(sys.modules, "qrmi.primitives", fake_qrmi_primitives)
+    monkeypatch.setitem(sys.modules, "qrmi.primitives.ibm", fake_qrmi_ibm)
+
+    if crn is None:
+        monkeypatch.delenv("ibm_test_qpu_QRMI_IBM_QCS_SERVICE_CRN", raising=False)
+    else:
+        monkeypatch.setenv("ibm_test_qpu_QRMI_IBM_QCS_SERVICE_CRN", crn)
+
+    run = RunDir.create(tmp_path / "runs", ["sample", "postprocess"])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "sample.py",
+            "--run-dir",
+            str(run.path),
+            "--num-orbitals",
+            "6",
+            "--num-layers",
+            "2",
+            "--shots",
+            "16",
+            "--seed",
+            "42",
+        ],
+    )
+    monkeypatch.setenv("HYBRID_BACKEND", "ibm-quantum-compute-service")
+    sample_mod.main()
+
+    prov = read_json(run.provenance_path)["sample"]
+    assert prov["backend"] == "ibm_test_qpu"
+    assert prov["job_id"] == "qrmi-job-42"
+    assert prov["session_id"] == "batch-job-99"
+    assert "service_crn" in prov
+    assert prov["service_crn"] == crn
+
+
+def test_executor_sampler_records_provenance_on_submit_when_result_fails(monkeypatch, tmp_path):
+    """
+    If job.result() fails/times out after submission, provenance still records job_id and QPU info.
+    """
+    sample_mod = _load_module("pattern01_sample_hw_fail", PATTERN_DIR / "sample.py")
+
+    class _FakeJob:
+        def job_id(self):
+            return "qrmi-job-99"
+
+        def result(self):
+            raise TimeoutError("cancelled while waiting in queue")
+
+    class _FakeResource:
+        def resource_id(self):
+            return "ibm_test_qpu"
+
+        def metadata(self):
+            return {"session_id": "batch-99", "backend_name": "ibm_test_qpu"}
+
+    class _FakeService:
+        def resources(self):
+            return [_FakeResource()]
+
+    class _FakeBackend:
+        name = "ibm_test_qpu"
+        target = object()
+
+    class _FakePassManager:
+        def run(self, circuit):
+            return circuit
+
+    class _FakeExecutorSampler:
+        def __init__(self, backend, *, options):
+            pass
+
+        def run(self, pubs):
+            return _FakeJob()
+
+    monkeypatch.setattr(
+        "qiskit.transpiler.preset_passmanagers.generate_preset_pass_manager",
+        lambda optimization_level, target, seed_transpiler=None: _FakePassManager(),
+    )
+    fake_qrmi_ibm = SimpleNamespace(
+        ExecutorSampler=_FakeExecutorSampler,
+        get_backend=lambda resource: _FakeBackend(),
+    )
+    fake_qrmi_primitives = SimpleNamespace(
+        QRMIService=_FakeService,
+        ibm=fake_qrmi_ibm,
+    )
+    fake_qrmi = SimpleNamespace(primitives=fake_qrmi_primitives)
+
+    monkeypatch.setitem(sys.modules, "qrmi", fake_qrmi)
+    monkeypatch.setitem(sys.modules, "qrmi.primitives", fake_qrmi_primitives)
+    monkeypatch.setitem(sys.modules, "qrmi.primitives.ibm", fake_qrmi_ibm)
+    monkeypatch.delenv("ibm_test_qpu_QRMI_IBM_QCS_SERVICE_CRN", raising=False)
+
+    run = RunDir.create(tmp_path / "runs", ["sample", "postprocess"])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "sample.py",
+            "--run-dir",
+            str(run.path),
+            "--num-orbitals",
+            "6",
+            "--num-layers",
+            "2",
+            "--shots",
+            "16",
+            "--seed",
+            "42",
+        ],
+    )
+    monkeypatch.setenv("HYBRID_BACKEND", "ibm-quantum-compute-service")
+
+    with pytest.raises(TimeoutError):
+        sample_mod.main()
+
+    prov = read_json(run.provenance_path)["sample"]
+    assert prov["backend"] == "ibm_test_qpu"
+    assert prov["job_id"] == "qrmi-job-99"
+    assert "service_crn" in prov and prov["service_crn"] is None
+    assert prov["session_id"] == "batch-99"
 
 
 def test_submit_sh_against_fake_sbatch(tmp_path):

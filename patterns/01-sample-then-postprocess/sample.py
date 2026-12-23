@@ -74,6 +74,8 @@ def _sample_with_executor_sampler(
     seed: int | None = None,
     attempts: int = 3,
     base_delay: float = 1.0,
+    run: RunDir | None = None,
+    provenance_base: dict[str, Any] | None = None,
 ) -> tuple[dict[str, int], str, str | None, dict[str, str | None]]:
     """
     Transpile and run `circuit` on QRMI ExecutorSampler with bounded retry.
@@ -105,6 +107,19 @@ def _sample_with_executor_sampler(
         base_delay=base_delay,
     )
     job_id = str(job.job_id()) if callable(getattr(job, "job_id", None)) else None
+
+    # Record before job.result() so cancelled/timed-out/failed jobs still keep job_id & QPU info.
+    if run is not None:
+        submitted_extra: dict[str, Any] = {
+            **(provenance_base or {}),
+            "backend": backend_name,
+            "job_id": job_id,
+            "service_crn": qpu_info.get("service_crn"),
+            "session_id": qpu_info.get("session_id"),
+            "job_status": "submitted",
+        }
+        record_stage(run.provenance_path, STAGE, **submitted_extra)
+
     pub_result = job.result()[0]
     return _extract_counts(pub_result), backend_name, job_id, qpu_info
 
@@ -119,7 +134,9 @@ def sample_siam_counts(
     seed: int | None = 42,
     two_qubit_depolarizing_prob: float | None = None,
     backend: str | None = None,
-) -> tuple[dict[str, int], str]:
+    run: RunDir | None = None,
+    provenance_base: dict[str, Any] | None = None,
+) -> tuple[dict[str, int], str, str | None, dict[str, str | None]]:
     """
     Sample SIAM brickwork circuit counts using `HYBRID_BACKEND` (`aer` by default).
     """
@@ -150,7 +167,8 @@ def sample_siam_counts(
             num_layers=num_layers,
             seed=seed,
         )
-        return _sample_with_executor_sampler(circuit, shots=shots, seed=seed)
+        return _sample_with_executor_sampler(circuit, shots=shots, seed=seed, 
+                                             run=run, provenance_base=provenance_base)
 
     raise ValueError(f"Unsupported HYBRID_BACKEND: {selected_backend!r}")
 
@@ -177,7 +195,17 @@ def main(argv: list[str] | None = None) -> None:
     if run.samples_path.exists() and not args.force:
         sys.exit(f"{run.samples_path} exists; pass --force to overwrite")
 
+    selected_backend = os.environ.get("HYBRID_BACKEND", "aer").strip() or "aer"
+    effective_noise_prob = args.noise_prob if selected_backend == "aer" else None
+
     with run.stage(STAGE):
+        provenance_base: dict[str, Any] = {
+            "seed": args.seed,
+            "num_orbitals": args.num_orbitals,
+            "num_layers": args.num_layers,
+            "noise_prob": effective_noise_prob,
+            "shots": args.shots,
+        }
         counts, backend_name, job_id, qpu_info = sample_siam_counts(
             num_orbitals=args.num_orbitals,
             n_alpha=args.n_alpha,
@@ -186,8 +214,10 @@ def main(argv: list[str] | None = None) -> None:
             shots=args.shots,
             seed=args.seed,
             two_qubit_depolarizing_prob=args.noise_prob,
+            backend=selected_backend,
+            run=run,
+            provenance_base=provenance_base,
         )
-        effective_noise_prob = args.noise_prob if backend_name == "aer" else None
         atomic_write_json(
             run.samples_path,
             {
@@ -202,18 +232,14 @@ def main(argv: list[str] | None = None) -> None:
             },
         )
         provenance_extra: dict[str, Any] = {
+            **provenance_base,
             "backend": backend_name,
-            "seed": args.seed,
-            "num_orbitals": args.num_orbitals,
-            "num_layers": args.num_layers,
-            "noise_prob": effective_noise_prob,
-            "shots": args.shots,
         }
         if job_id is not None:
             provenance_extra["job_id"] = job_id
-        for key in ("service_crn", "session_id"):
-            if qpu_info.get(key) is not None:
-                provenance_extra[key] = qpu_info[key]
+        if backend_name != "aer":
+            provenance_extra["service_crn"] = qpu_info.get("service_crn")
+            provenance_extra["session_id"] = qpu_info.get("session_id")
         record_stage(run.provenance_path, STAGE, **provenance_extra)
 
 
