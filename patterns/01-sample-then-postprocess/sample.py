@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from hybrid_patterns.checkpoint import atomic_write_json
-from hybrid_patterns.provenance import record_stage
+from hybrid_patterns.provenance import qpu_account_info, record_stage
 from hybrid_patterns.rundir import RunDir
 
 STAGE = "sample"
@@ -74,7 +74,7 @@ def _sample_with_executor_sampler(
     seed: int | None = None,
     attempts: int = 3,
     base_delay: float = 1.0,
-) -> tuple[dict[str, int], str, str | None]:
+) -> tuple[dict[str, int], str, str | None, dict[str, str | None]]:
     """
     Transpile and run `circuit` on QRMI ExecutorSampler with bounded retry.
     """
@@ -88,6 +88,7 @@ def _sample_with_executor_sampler(
     resource = _select_qrmi_resource(service)
     backend = get_backend(resource)
     backend_name = str(getattr(backend, "name", resource.resource_id()))
+    qpu_info = qpu_account_info(resource)
 
     isa_circuit = generate_preset_pass_manager(
         optimization_level=1,
@@ -105,7 +106,7 @@ def _sample_with_executor_sampler(
     )
     job_id = str(job.job_id()) if callable(getattr(job, "job_id", None)) else None
     pub_result = job.result()[0]
-    return _extract_counts(pub_result), backend_name, job_id
+    return _extract_counts(pub_result), backend_name, job_id, qpu_info
 
 
 def sample_siam_counts(
@@ -140,7 +141,7 @@ def sample_siam_counts(
             two_qubit_depolarizing_prob=two_qubit_depolarizing_prob,
             backend="aer",
         )
-        return counts, "aer", None
+        return counts, "aer", None, {}
 
     if selected_backend == "ibm-quantum-compute-service":
         circuit = sampling_mod.build_xx_plus_yy_brickwork_circuit(
@@ -177,7 +178,7 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(f"{run.samples_path} exists; pass --force to overwrite")
 
     with run.stage(STAGE):
-        counts, backend_name, job_id = sample_siam_counts(
+        counts, backend_name, job_id, qpu_info = sample_siam_counts(
             num_orbitals=args.num_orbitals,
             n_alpha=args.n_alpha,
             n_beta=args.n_beta,
@@ -210,6 +211,9 @@ def main(argv: list[str] | None = None) -> None:
         }
         if job_id is not None:
             provenance_extra["job_id"] = job_id
+        for key in ("service_crn", "session_id"):
+            if qpu_info.get(key) is not None:
+                provenance_extra[key] = qpu_info[key]
         record_stage(run.provenance_path, STAGE, **provenance_extra)
 
 

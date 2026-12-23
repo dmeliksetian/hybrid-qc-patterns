@@ -4,6 +4,7 @@ import os
 import platform
 import subprocess
 import sys
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from importlib import metadata
 from pathlib import Path
@@ -148,3 +149,44 @@ def record_task_provenance(path, stage, task_id, **extra):
     data = collect(**extra)
     atomic_write_json(task_path, data)
     return data
+
+
+def qpu_account_info(resource) -> dict[str, str | None]:
+    """Return QRMI account/batch metadata for a hardware resource.
+
+    Reads ``<resource_id>_QRMI_IBM_QCS_SERVICE_CRN`` explicitly from the
+    environment (intentionally excluded from ``ENV_KEYS``) and safely reads
+    ``session_id`` from ``resource.metadata()``.
+    """
+    resource_id: str | None = None
+    get_resource_id = getattr(resource, "resource_id", None)
+    if callable(get_resource_id):
+        try:
+            raw_id = get_resource_id()
+            if raw_id is not None:
+                resource_id = str(raw_id).strip() or None
+        except Exception:
+            resource_id = None
+
+    service_crn: str | None = None
+    if resource_id:
+        raw_crn = os.environ.get(f"{resource_id}_QRMI_IBM_QCS_SERVICE_CRN")
+        if raw_crn is not None:
+            service_crn = raw_crn.strip() or None
+
+    session_id: str | None = None
+    get_metadata = getattr(resource, "metadata", None)
+    if callable(get_metadata):
+        try:
+            meta = get_metadata()
+            if isinstance(meta, Mapping):
+                raw_session = meta.get("session_id")
+                if raw_session is not None:
+                    session_id = str(raw_session).strip() or None
+        except Exception:
+            session_id = None
+
+    return {
+        "service_crn": service_crn,
+        "session_id": session_id,
+    }

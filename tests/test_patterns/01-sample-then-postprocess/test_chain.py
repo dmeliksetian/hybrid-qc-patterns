@@ -88,6 +88,9 @@ def test_executor_sampler_transpiles_sets_options_and_retries(monkeypatch, tmp_p
         def resource_id(self):
             return "ibm_test_qpu"
 
+        def metadata(self):
+            return {"session_id": "batch-job-99", "backend_name": "ibm_test_qpu"}
+
     class _FakeService:
         def resources(self):
             return [_FakeResource()]
@@ -162,6 +165,8 @@ def test_executor_sampler_transpiles_sets_options_and_retries(monkeypatch, tmp_p
         ],
     )
     monkeypatch.setenv("HYBRID_BACKEND", "ibm-quantum-compute-service")
+    crn = "crn:v1:bluemix:public:quantum-computing:us-east:a/acc:inst::"
+    monkeypatch.setenv("ibm_test_qpu_QRMI_IBM_QCS_SERVICE_CRN", crn)
     sample_mod.main()
 
     assert captured["transpiled"] is True
@@ -175,6 +180,8 @@ def test_executor_sampler_transpiles_sets_options_and_retries(monkeypatch, tmp_p
     assert prov["job_id"] == "qrmi-job-42"
     assert prov["num_layers"] == 2
     assert prov["noise_prob"] is None
+    assert prov["service_crn"] == crn
+    assert prov["session_id"] == "batch-job-99"
 
 
 def test_submit_sh_against_fake_sbatch(tmp_path):

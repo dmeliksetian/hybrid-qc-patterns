@@ -111,10 +111,19 @@ unlink any prior `<id>.provenance.json` at the start of a retry, write `status="
 after writing task output and before `run.stage` marks the task `done`, and on failure
 write `status="failed"` with `error_message=type(exc).__name__` before marking `failed`
 (failed records stay in their per-task files and are omitted from `provenance.json`).
-Git metadata in every record: `git_commit` (from `HYBRID_GIT_COMMIT` if set, else
-`git rev-parse HEAD` in `repo_dir` or the repo containing `hybrid_patterns`),
-`git_dirty` (`true`/`false` from `HYBRID_GIT_DIRTY` or `git status --porcelain`), and
-`git_error` (non-null reason string when lookup fails, instead of silently dropping).
+- Git metadata in every record: `git_commit` (from `HYBRID_GIT_COMMIT` if set, else
+  `git rev-parse HEAD` in `repo_dir` or the repo containing `hybrid_patterns`),
+  `git_dirty` (`true`/`false` from `HYBRID_GIT_DIRTY` or `git status --porcelain`), and
+  `git_error` (non-null reason string when lookup fails, instead of silently dropping).
+- Hardware QPU provenance: `provenance.qpu_account_info(resource)` reads
+  `<resource_id>_QRMI_IBM_QCS_SERVICE_CRN` explicitly (intentionally omitted from
+  `ENV_KEYS`) and safely reads `session_id` from `resource.metadata()`. Pass
+  `service_crn` and `session_id` to `record_stage` on hardware runs.
+
+**Privacy note:** A service CRN is not a credential, but it contains the IBM Cloud
+account ID and instance ID. Storing it inside untracked run directories is fine, but
+strip `service_crn` before pasting `provenance.json` into a GitHub issue, PR, or blog
+post.
 
 **`retry.with_backoff`** — retries only the exceptions in `retry_on` (default
 `ConnectionError`, `TimeoutError`), waits `base_delay * 2**n` capped at `max_delay`, and
