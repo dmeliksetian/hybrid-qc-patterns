@@ -95,6 +95,43 @@ the samples cover the space, so tests should assert the variational bound, not t
    Partitions (slurm.conf.template): `normal` (c1, c2), `quantum` (q1, 30 min cap).
 4. Layout as proposed.
 
+## Optional SQD fan-out (`--fanout`)
+When `--fanout` is passed to `submit.sh` (the single-job `postprocess` path remains the
+default), SQD diagonalizations scale out across Slurm job arrays while preserving
+iteration-to-iteration occupancy coupling:
+
+sample ─afterok─▶ [iter 1: array 0..B-1] ─afterok─▶ reduce 1 ─afterok─▶ [iter 2: array 0..B-1] ─afterok─▶ reduce 2 … ─▶ result.json
+
+### Run directory additions
+runs/<run_id>/
+batches//.npz          pre-subsampled batch inputs for iteration , batch 
+out//.json             batch result (energy, subspace_dim, occupancies)
+tasks//.provenance.json   per-task provenance from provenance.record_task_provenance
+
+### Stages
+1. **Prepare step** (runs inside each `reduce <k>`, or as a small pre-step before iteration 1):
+   - Recover configurations from `samples.json` using the previous iteration's best occupancies
+     (uniform on iteration 1), post-select, and subsample `num_batches` batches deterministically
+     using the run's `seed` (plus iteration/batch index) so local fan-out matches single-job
+     `run_sqd_postprocess` on `energy` and `subspace_dim`.
+   - Write each batch input atomically to `batches/<iter>/<b>.npz` (pre-subsampled index arrays
+     or bitstring matrices).
+2. **Batch task** (array task `b` for `0..num_batches-1`):
+   - Read `batches/<iter>/<b>.npz`, run SCI diagonalization, and atomically write
+     `out/<iter>/<b>.json` containing `energy`, `subspace_dim`, and `occupancies`.
+   - Write per-task provenance with `provenance.record_task_provenance`.
+3. **Reduce step** (`reduce <k>`):
+   - Verify every `out/<iter>/<b>.json` exists and is valid. If any batch is missing or failed,
+     fail clearly and write **no** partial `result.json` or next-iteration batches.
+   - Select the lowest-energy batch and record its occupancies for iteration `<k+1>`.
+   - Update `manifest.json` via `run.summarize(...)`.
+   - On the final iteration, write `result.json` in the existing single-job schema.
+
+### Submission and local execution
+- `submit.sh --fanout` chains stages with `--dependency=afterok:<id> --kill-on-invalid-dep=yes`.
+- Local execution (no Slurm) runs the same prepare, batch, and reduce functions in-process so
+  the fan-out path is testable and matches single-job `result.json` for identical inputs.
+
 ## Out of scope
 Second post-processing workload (open question), mitigation wrapper, session-based (simulator-only)
 variants, multi-QPU, Qiskit Ecosystem submission.
