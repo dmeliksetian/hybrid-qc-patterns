@@ -1,8 +1,9 @@
 # Pattern: Variational loop
 
-Status: **planned, not implemented.** Nothing in this repo runs a variational loop yet. The
-only related building block is `checkpoint.atomic_write_json` / `read_json`, which a loop can
-use to save its state.
+Status: **local simulator workload implemented; Slurm scripts planned.**
+Design: [docs/pattern-04-design.md](../../docs/pattern-04-design.md).
+`optimize.py`, `run_local.py`, and `state.py` implement the checkpointed local loop using
+`checkpoint.atomic_write_json` / `read_json`. Slurm job scripts are not implemented yet.
 
 ## Problem
 An optimizer calls the quantum step many times, each call depending on the previous result.
@@ -21,14 +22,50 @@ checkpoints between iterations.
 TODO for mentee: implement both and write down when to prefer each.
 
 ## Quantum step
-TODO for mentee: choose a small workload (for example a VQE-style ansatz on a simulator) and
-the primitive used per iteration.
+Implemented in `optimize.py` using Pattern 2's Estimator setup
+(`qiskit_ibm_runtime.executor_estimator.Estimator` on `AerSimulator.from_backend(FakeManilaV2())`,
+preset pass-manager transpilation seeded with `seed`, `SparsePauliOp("Z").apply_layout(qc.layout)`,
+and `default_shots=256`).
+
+Each iteration prepares `Ry(theta)|0⟩` and evaluates `theta`, `theta + π/2`, and `theta − π/2`
+in one parameter-array Estimator call to estimate the expectation of `Z`. Before every call,
+`optimize.py` sets `estimator.options.simulator.seed_simulator = seed + completed_iterations`
+(a seed passed only to `AerSimulator.from_backend(...)` is overwritten by the local executor).
 
 ## Classical step
-TODO for mentee: the optimizer, and where it runs.
+Implemented in `optimize.py` and `state.py`, running in the same process as the quantum step:
+
+- On startup, reads `checkpoint.json` with `checkpoint.read_json` and validates `run_id`,
+  schema, workload settings, iteration count, and optimizer state.
+- Computes the parameter-shift gradient `0.5 * (E(theta + π/2) - E(theta - π/2))` and updates
+  `next_theta = theta - step_size * gradient` (default `step_size=0.4`, starting at `1.0` rad
+  for `12` iterations).
+- After each iteration, writes `checkpoint.json` atomically with `checkpoint.atomic_write_json`
+  (including `last` and `best`).
+- When the run finishes, writes `result.json` atomically with `completed_iterations`, `last`,
+  and `best`.
 
 ## How to run
-TODO for mentee: instructions for a simulator and for the testbed, once there is something to run.
+
+### Local (no Slurm)
+Create a run directory, write the initial `checkpoint.json`, and run the loop inside
+`run.stage("optimize")`:
+
+```bash
+python patterns/04-variational-loop/run_local.py --root /tmp/hybrid-runs
+```
+
+Optional flags: `--run-id`, `--shots`, `--seed`, `--max-iterations`, `--step-size`, and
+`--initial-theta`.
+
+To resume an existing run directory from its checkpoint:
+
+```bash
+python patterns/04-variational-loop/optimize.py --run-dir /tmp/hybrid-runs/<run_id>
+```
+
+### Slurm testbed
+TODO for mentee: add instructions for the testbed once Slurm scripts are implemented.
 
 ## Tradeoffs
 TODO for mentee: latency per iteration, queue behaviour between chained jobs, checkpoint
