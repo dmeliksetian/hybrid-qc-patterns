@@ -489,3 +489,38 @@ def test_provenance_git_default_lookup_matches_head(monkeypatch):
     assert rec["git_commit"] == expected_sha
     assert rec["git_error"] is None
     assert isinstance(rec["git_dirty"], bool)
+
+
+def test_qpu_account_info_set_unset_and_metadata_error(monkeypatch):
+    class _FakeResource:
+        def __init__(self, meta):
+            self._meta = meta
+
+        def resource_id(self):
+            return "ibm_fez"
+
+        def metadata(self):
+            if isinstance(self._meta, Exception):
+                raise self._meta
+            return self._meta
+
+    crn = "crn:v1:bluemix:public:quantum-computing:us-east:a/acc:inst::"
+    monkeypatch.setenv("ibm_fez_QRMI_IBM_QCS_SERVICE_CRN", crn)
+    res = _FakeResource({"session_id": "batch-123", "backend_name": "ibm_fez"})
+    assert provenance.qpu_account_info(res) == {
+        "service_crn": crn,
+        "session_id": "batch-123",
+    }
+
+    monkeypatch.delenv("ibm_fez_QRMI_IBM_QCS_SERVICE_CRN", raising=False)
+    assert provenance.qpu_account_info(res) == {
+        "service_crn": None,
+        "session_id": "batch-123",
+    }
+
+    err_res = _FakeResource(RuntimeError("metadata boom"))
+    assert provenance.qpu_account_info(err_res) == {
+        "service_crn": None,
+        "session_id": None,
+    }
+    
