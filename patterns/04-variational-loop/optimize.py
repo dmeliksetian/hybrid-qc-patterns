@@ -14,6 +14,7 @@ from qiskit_ibm_runtime.fake_provider import FakeManilaV2
 from state import CHECKPOINT_FILE, STAGE, build_result, validate_checkpoint
 
 from hybrid_patterns.checkpoint import atomic_write_json, read_json
+from hybrid_patterns.provenance import record_stage
 from hybrid_patterns.rundir import RunDir
 
 
@@ -25,13 +26,15 @@ def ry_circuit() -> QuantumCircuit:
     return qc
 
 
-def _build_estimator(seed: int, shots: int) -> tuple[QuantumCircuit, SparsePauliOp, Estimator]:
+def _build_estimator(
+    seed: int, shots: int
+) -> tuple[QuantumCircuit, SparsePauliOp, Estimator, str]:
     backend = AerSimulator.from_backend(FakeManilaV2())
     pass_manager = generate_preset_pass_manager(backend=backend, seed_transpiler=seed)
     qc = pass_manager.run(ry_circuit())
     observable = SparsePauliOp("Z").apply_layout(qc.layout)
     estimator = Estimator(mode=backend, options={"default_shots": shots})
-    return qc, observable, estimator
+    return qc, observable, estimator, backend.name
 
 
 def optimize(run: RunDir) -> dict:
@@ -44,7 +47,14 @@ def optimize(run: RunDir) -> dict:
     step_size = state["step_size"]
 
     if not state["converged"] and state["completed_iterations"] < max_iterations:
-        qc, observable, estimator = _build_estimator(seed, shots)
+        qc, observable, estimator, backend_name = _build_estimator(seed, shots)
+        record_stage(
+            run.provenance_path,
+            STAGE,
+            backend=backend_name,
+            seed=seed,
+            shots=shots,
+        )
 
         while not state["converged"] and state["completed_iterations"] < max_iterations:
             completed_iterations = state["completed_iterations"]

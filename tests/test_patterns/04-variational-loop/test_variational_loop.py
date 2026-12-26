@@ -5,6 +5,7 @@ import math
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -142,3 +143,46 @@ def test_fixed_seed_converges_within_0_1_of_pi(tmp_path):
 
     assert abs(checkpoint["next_theta"] - math.pi) < 0.1
     assert abs(result["last"]["theta"] - math.pi) < 0.1
+
+    assert run.provenance_path.exists()
+    provenance = read_json(run.provenance_path)["optimize"]
+    assert provenance["backend"] == "aer_simulator_from(fake_manila)"
+    assert provenance["seed"] == 42
+    assert provenance["shots"] == 256
+
+
+def test_per_iteration_seed_increments(tmp_path, monkeypatch):
+    seen_seeds = []
+
+    class _FakeJob:
+        def __init__(self, angles):
+            self._angles = angles
+
+        def result(self):
+            evs = [math.cos(angle) for angle in self._angles]
+            return [SimpleNamespace(data=SimpleNamespace(evs=evs))]
+
+    class _FakeEstimator:
+        def __init__(self):
+            self.options = SimpleNamespace(simulator=SimpleNamespace(seed_simulator=None))
+
+        def run(self, pubs):
+            seen_seeds.append(self.options.simulator.seed_simulator)
+            return _FakeJob(pubs[0][2]["theta"])
+
+    monkeypatch.setattr(
+        optimize_mod,
+        "_build_estimator",
+        lambda seed, shots: (object(), object(), _FakeEstimator(), "fake_backend"),
+    )
+
+    run = RunDir.create(tmp_path, ["optimize"], run_id="seed-check")
+    atomic_write_json(
+        run.path / "checkpoint.json",
+        state_mod.initial_checkpoint("seed-check", seed=42, max_iterations=3),
+    )
+
+    with run.stage("optimize"):
+        optimize_mod.optimize(run)
+
+    assert seen_seeds == [42, 43, 44]

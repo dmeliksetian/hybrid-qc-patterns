@@ -10,9 +10,10 @@ An optimizer calls the quantum step many times, each call depending on the previ
 The pattern should show how to run that on Slurm.
 
 ## Execution class
-TODO for mentee: declare the class. A loop that needs a Runtime session is `simulator-only`
-and must say so plainly; a loop that works without a session (for example each iteration as a
-separate job) can be `hardware-eligible`. See
+`hardware-eligible`: no Qiskit Runtime session is needed, because the optimizer supplies all
+parameters for each independent Estimator call. The current implementation runs locally on Aer
+with the `FakeManilaV2` noise model; a future hardware run can submit each iteration as a
+standalone job (each potentially incurring a separate QPU queue wait). See
 [docs/execution-classes.md](../../docs/execution-classes.md).
 
 ## Slurm mechanism
@@ -72,11 +73,23 @@ TODO for mentee: latency per iteration, queue behaviour between chained jobs, ch
 format and failure recovery, measured on the testbed.
 
 ## Expected output
-TODO for mentee: describe the run directory and result once implemented.
+Each run creates a directory `<root>/<run_id>/` containing:
+
+- `checkpoint.json`: the optimizer state updated atomically after each iteration (`completed_iterations`, `next_theta`, `last`, `best`, `converged`, and workload settings).
+- `result.json`: final summary with `completed_iterations`, `last`, and `best`.
+- `manifest.json`: status and timing for the `optimize` stage.
+- `provenance.json`: provenance record for the `optimize` stage, including `backend`, `seed`, and `shots`.
+- `logs/`: directory for Slurm job logs.
+
+With the default settings (`shots=256`, `seed=42`, `max_iterations=12`, `step_size=0.4`,
+`initial_theta=1.0`), the run completes 12 iterations and both `last` and `best` converge near
+`theta ≈ π` and `energy ≈ −1`. Energies can be slightly below `−1` (the default run gives about
+`−1.007`) because of the Estimator's default readout-error mitigation.
 
 ## Testing
 Unit tests are implemented in `tests/test_patterns/04-variational-loop/test_variational_loop.py`
-covering checkpoint validation, stop-and-resume equivalence, and fixed-seed convergence on Aer.
+covering checkpoint validation, stop-and-resume equivalence, fixed-seed convergence on Aer,
+per-iteration seeding, and provenance recording.
 
 TODO for mentee: add a `@pytest.mark.integration` test for the Slurm side once Slurm scripts are
 implemented.
