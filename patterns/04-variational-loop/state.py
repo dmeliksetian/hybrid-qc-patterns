@@ -64,7 +64,7 @@ def validate_settings(
         raise ValueError("next_theta must be a finite number")
 
 
-def validate_checkpoint(state, expected_run_id: str) -> dict:
+def validate_checkpoint(state: object, expected_run_id: str) -> dict:
     """Validate checkpoint.json schema, run ID, workload settings, and optimizer state."""
     if not isinstance(expected_run_id, str) or not expected_run_id:
         raise ValueError("run_id must be a non-empty string")

@@ -75,5 +75,8 @@ format and failure recovery, measured on the testbed.
 TODO for mentee: describe the run directory and result once implemented.
 
 ## Testing
-TODO for mentee: a unit test that resumes a loop from a checkpoint on a simulator, and a
-`@pytest.mark.integration` test for the Slurm side.
+Unit tests are implemented in `tests/test_patterns/04-variational-loop/test_variational_loop.py`
+covering checkpoint validation, stop-and-resume equivalence, and fixed-seed convergence on Aer.
+
+TODO for mentee: add a `@pytest.mark.integration` test for the Slurm side once Slurm scripts are
+implemented.
