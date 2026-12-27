@@ -3,7 +3,7 @@
 import argparse
 
 import numpy as np
-from bplsd import load_aer_chunk, load_manifest
+from chunks import load_aer_chunk, load_manifest
 from tanner import build_tanner_graph, calibrate_from_stats, chunk_stats
 
 from hybrid_patterns.rundir import RunDir
@@ -17,7 +17,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     run = RunDir(args.run_dir)
-    chunks, d, r, _ = load_manifest(run.path)
+    chunks, d, r, _ = load_manifest(run.path / "chunks.json")
     model = build_tanner_graph(d, r)
 
     with run.stage("calibrate"):
