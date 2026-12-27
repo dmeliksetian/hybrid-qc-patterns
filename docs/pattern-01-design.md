@@ -100,13 +100,25 @@ When `--fanout` is passed to `submit.sh` (the single-job `postprocess` path rema
 default), SQD diagonalizations scale out across Slurm job arrays while preserving
 iteration-to-iteration occupancy coupling:
 
-sample ─afterok─▶ prepare 1 ─afterok─▶ [iter 1: array 0..B-1] ─afterok─▶ reduce 1 (+ prepare 2) ─afterok─▶ [iter 2: array 0..B-1] ─afterok─▶ reduce 2 … ─▶ result.json
+```text
+sample
+  --afterok--> prepare-1 (normal partition)
+  --afterok--> iter-1-batch (array 0..B-1)
+  --afterany--> iter-1-reduce (+ prepare-2)
+  --afterany:iter-2-batch,afterok:iter-1-reduce--> iter-2-reduce (+ prepare-3)
+  ...
+  --afterany:iter-N-batch,afterok:iter-(N-1)-reduce--> iter-N-reduce --> result.json
+```
 
 ### Run directory additions
+```text
 runs/<run_id>/
-batches//.npz          pre-subsampled batch inputs for iteration , batch 
-out//.json             batch result (energy, subspace_dim, occupancies)
-tasks//.provenance.json   per-task provenance from provenance.record_task_provenance
+  sqd_config.json                      persisted SQD settings (num_orbitals, nelec, num_iterations, num_batches, seed, ...)
+  batches/<iter>/<b>.npz               pre-subsampled batch inputs for iteration <iter>, batch <b>
+  out/<iter>/<b>.json                  batch result (energy, subspace_dim, occupancies)
+  state/iter-<k>-reduce.json           best energy so far, corresponding subspace_dim, and occupancies for next iteration
+  tasks/<stage>/<id>.provenance.json   per-task provenance from provenance.record_task_provenance
+```
 
 ### Stages and manifest keys
 In fan-out mode, per-iteration stage keys (`iter-1-prepare`, `iter-1-batch`, `iter-1-reduce`,
@@ -118,25 +130,43 @@ single-job path keeps `postprocess`.
      (so hardware runs do not hold QPU resources for classical work and batches can be
      regenerated without re-sampling).
     - Iterations `k >= 2` run the same prepare function at the end of `reduce <k-1>`.
-    - Recovers configurations from `samples.json` using the prior iteration's best occupancies
-     (uniform on iteration 1), post-selects, subsamples `num_batches` deterministically with
-     the run `seed` (plus iteration/batch index), and atomically writes `batches/<iter>/<b>.npz`.
+    - Recovers configurations from `samples.json` using the prior iteration's `occupancies`
+     (uniform on iteration 1), post-selects, and recreates the RNG from the run `seed`, 
+     advancing past earlier iterations' draws (1 draw before iteration 1, then 2 draws per
+     subsequent iteration) to match single-job `run_sqd_postprocess` parity.
+    - Automatically writes each batch input to `batches/<iter>/<b>.npz`.
 2. **Batch task**(`iter-<k>-batch`, array task `b` for `0..num_batches-1`):
     - Reads `batches/<iter>/<b>.npz`, runs SCI diagonalization, and atomically writes
      `out/<iter>/<b>.json` (`energy`, `subspace_dim`, `occupancies`).
     - Writes per-task provenance via `provenance.record_task_provenance`.
 3. **Reduce step** (`iter-<k>-reduce`):
-    - Verifies every `out/<iter>/<b>.json` exists and is valid; if any batch is missing or
-     failed, fails clearly without writing a partial `result.json` or next-iteration batches.
-    - Selects the lowest-energy batch, records occupancies for iteration `<k+1>`, runs
-     prepare for `<k+1>` when more iterations remain, and updates `manifest.json` via
-     `run.summarize(...)`.
-    - On the final iteration, writes `result.json` in the existing single-job schema.
+    - Runs even if a batch task fails (`afterany`), checks every `out/<iter>/<b>.json` for 
+     existence and validity, and if any batch missing or failed, records the failure in 
+     `manifest.json` and exits non-zero without writing a partial `result.json` or starting
+     the next iteration's batches.
+    - Compares candidate batch energies against the running best (`best_energy`, 
+     `best_subspace_dim` carried from `state/iter-<k-1>-reduce.json`) and persists 
+     `best_energy`, `best_subspace_dim`, and `occupancies` separately in `state/iter-<k>-reduce.json`.
+    - Run prepare for `<k+1>` when more iterations remain, and updates `manifest.json`
+     via `run.summarize(...)`.
+    - On the final iteration, writes `result.json` in the existing single-job schema
+     using the tracked best `energy` and `subspace_dim`.
 
-### Submission and local execution
-- `submit.sh --fanout` chains stages with `--dependency=afterok:<id> --kill-on-invalid-dep=yes`.
+### Settings and submission
+- Extra positional/CLI arguments passed after `--` (or unconsumed args in `submit.sh`) are 
+forwarded to `sample.py`; `submit.sh` reads `HYBRID_SQD_NUM_BATCHES` and
+`HYBRID_SQD_NUM_ITERATIONS` (with optional `--num-batches` / `--num-iterations` flags
+stripped before forwarding) to size the job arrays and dependency chain.
+- `submit.sh --fanout` persists all SQD settings to `sqd_config.json` in the run directory
+at initialization so `prepare`, `batch`, and `reduce` jobs read identical parameters.
+- Dependency wiring:
+  - `sample --afterok--> prepare-1 --afterok--> iter-1-batch`
+  - `iter-1-batch --afterany--> iter-1-reduce`
+  -  For `k>=2`: `iter-<k>-prepare` (at end of `reduce <k-1>`) feeds `iter-<k>-batch`, and 
+  `iter-<k>-reduce` uses `--dependency=afterany:<iter-k-batch>,afterok:<iter-(k-1)-reduce> --kill-on-invalid-dep=yes`.
 - Local execution (no Slurm) runs the same prepare, batch, and reduce functions in-process so
-  the fan-out path matches single-job `result.json` on `energy` and `subspace_dim` for identical inputs.
+the fan-out path matches single-job `result.json` on energy and `subspace_dim` for
+identical inputs.
 
 ## Out of scope
 Second post-processing workload (open question), mitigation wrapper, session-based (simulator-only)
