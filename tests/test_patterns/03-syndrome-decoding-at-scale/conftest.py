@@ -42,3 +42,13 @@ def bplsd():
 @pytest.fixture(scope="session")
 def generate():
     return _load("generate")
+
+
+@pytest.fixture(scope="session")
+def calibrate():
+    return _load("calibrate")
+
+
+@pytest.fixture(scope="session")
+def decode():
+    return _load("decode")

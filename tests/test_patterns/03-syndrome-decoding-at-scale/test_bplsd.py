@@ -37,3 +37,22 @@ def test_decode_counts_logical_errors(tanner, bplsd):
     errors, shots = bplsd.decode(decod, model, dets, obs)
     assert shots == 2
     assert errors == 1
+
+
+def test_low_noise_beats_unprotected_qubit(generate, tanner, bplsd):
+    d, r, p, shots = 3, 2, 0.002, 5000
+    mem = generate._sample_memory(d=d, r=r, p=p, shots=shots, seed=42)
+    raw_syn, final_data = generate._to_syndromes(mem, d=d, r=r)
+    dets, obs = generate._to_dets_obs(raw_syn, final_data)
+
+    model = tanner.build_tanner_graph(d, r)
+    stats = tanner.chunk_stats(dets, model.endpoints)
+    probs = tanner.calibrate_from_stats([stats], model)
+    decod = bplsd.get_decoder(model, probs)
+
+    errors, n_shots = bplsd.decode(decod, model, dets, obs)
+    ler = errors / n_shots
+    unprotected = float(obs.mean())
+
+    assert unprotected > 0.0
+    assert ler < unprotected
