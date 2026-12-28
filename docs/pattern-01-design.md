@@ -105,15 +105,17 @@ sample
   --afterok--> prepare-1 (normal partition)
   --afterok--> iter-1-batch (array 0..B-1)
   --afterany--> iter-1-reduce (+ prepare-2)
+  --afterok:iter-1-reduce--> iter-2-batch (array 0..B-1)
   --afterany:iter-2-batch,afterok:iter-1-reduce--> iter-2-reduce (+ prepare-3)
   ...
+  --afterok:iter-(N-1)-reduce--> iter-N-batch (array 0..B-1)
   --afterany:iter-N-batch,afterok:iter-(N-1)-reduce--> iter-N-reduce --> result.json
 ```
 
 ### Run directory additions
 ```text
 runs/<run_id>/
-  sqd_config.json                      persisted SQD settings (num_orbitals, nelec, num_iterations, num_batches, seed, ...)
+  sqd_config.json                      persisted SQD settings (num_iterations, num_batches, samples_per_batch, max_davidson_cycles, sqd_seed)
   batches/<iter>/<b>.npz               pre-subsampled batch inputs for iteration <iter>, batch <b>
   out/<iter>/<b>.json                  batch result (energy, subspace_dim, occupancies)
   state/iter-<k>-reduce.json           best energy so far, corresponding subspace_dim, and occupancies for next iteration
@@ -131,39 +133,48 @@ single-job path keeps `postprocess`.
      regenerated without re-sampling).
     - Iterations `k >= 2` run the same prepare function at the end of `reduce <k-1>`.
     - Recovers configurations from `samples.json` using the prior iteration's `occupancies`
-     (uniform on iteration 1), post-selects, and recreates the RNG from the run `seed`, 
-     advancing past earlier iterations' draws (1 draw before iteration 1, then 2 draws per
-     subsequent iteration) to match single-job `run_sqd_postprocess` parity.
-    - Automatically writes each batch input to `batches/<iter>/<b>.npz`.
+     (uniform on iteration 1), post-selects, and recreates the RNG from `sqd_seed`
+     (defaulting to the run's seed when not separately configured): iteration `1` skips
+     no draws and uses the first draw for `subsample_batch`; iteration `k >= 2` skips
+     `2k - 3` draws, then uses one draw for `recover_configurations` and one draw for
+     `subsample_batch` to match single-job `run_sqd_postprocess` parity.
+    - Atomically writes each batch input to `batches/<iter>/<b>.npz`.
 2. **Batch task**(`iter-<k>-batch`, array task `b` for `0..num_batches-1`):
     - Reads `batches/<iter>/<b>.npz`, runs SCI diagonalization, and atomically writes
      `out/<iter>/<b>.json` (`energy`, `subspace_dim`, `occupancies`).
     - Writes per-task provenance via `provenance.record_task_provenance`.
 3. **Reduce step** (`iter-<k>-reduce`):
-    - Runs even if a batch task fails (`afterany`), checks every `out/<iter>/<b>.json` for 
-     existence and validity, and if any batch missing or failed, records the failure in 
-     `manifest.json` and exits non-zero without writing a partial `result.json` or starting
-     the next iteration's batches.
+    - Runs even if a batch task fails (`afterany`), and calls `run.summarize("iter-<k>-batch", ...)`
+     first, before reading `out/<iter>/<b>.json` or writing any state or `result.json`, 
+     so a failed batch or summary check does not leave a partial `result.json` or trigger
+     downstream work.
+    - Checks every `out/<iter>/<b>.json` for existence and validity; if any batch is 
+     missing or failed, records the failure in `manifest.json` and exits non-zero 
+     without writing `result.json` or starting the next iteration's batches.
     - Compares candidate batch energies against the running best (`best_energy`, 
      `best_subspace_dim` carried from `state/iter-<k-1>-reduce.json`) and persists 
      `best_energy`, `best_subspace_dim`, and `occupancies` separately in `state/iter-<k>-reduce.json`.
     - Run prepare for `<k+1>` when more iterations remain, and updates `manifest.json`
-     via `run.summarize(...)`.
+     for the reduce stage via `run.summarize(...)`.
     - On the final iteration, writes `result.json` in the existing single-job schema
      using the tracked best `energy` and `subspace_dim`.
 
 ### Settings and submission
-- Extra positional/CLI arguments passed after `--` (or unconsumed args in `submit.sh`) are 
-forwarded to `sample.py`; `submit.sh` reads `HYBRID_SQD_NUM_BATCHES` and
+- Extra CLI arguments passed to `submit.sh` are forwarded to sample.py (so `--seed`
+remains the sampling seed). `submit.sh` reads `HYBRID_SQD_NUM_BATCHES` and
 `HYBRID_SQD_NUM_ITERATIONS` (with optional `--num-batches` / `--num-iterations` flags
 stripped before forwarding) to size the job arrays and dependency chain.
-- `submit.sh --fanout` persists all SQD settings to `sqd_config.json` in the run directory
-at initialization so `prepare`, `batch`, and `reduce` jobs read identical parameters.
+- `sqd_config.json` intentionally omits `num_orbitals` and `nelec` (which already live in
+`samples.json` and are unknown to `submit.sh`). It stores the SQD-specific controls:
+`num_iterations`, `num_batches`, `samples_per_batch`, `max_davidson_cycles`, and
+`sqd_seed` (populated from `HYBRID_SQD_*` env vars or matching CLI/config defaults,
+falling back to the run's `seed` for `sqd_seed`).
 - Dependency wiring:
   - `sample --afterok--> prepare-1 --afterok--> iter-1-batch`
   - `iter-1-batch --afterany--> iter-1-reduce`
-  -  For `k>=2`: `iter-<k>-prepare` (at end of `reduce <k-1>`) feeds `iter-<k>-batch`, and 
-  `iter-<k>-reduce` uses `--dependency=afterany:<iter-k-batch>,afterok:<iter-(k-1)-reduce> --kill-on-invalid-dep=yes`.
+  -  For `k >= 2`: `reduce <k-1>` runs prepare for `k` at its end, `iter-<k>-batch` uses
+`--dependency=afterok:<iter-(k-1)-reduce> --kill-on-invalid-dep=yes`, and
+`iter-<k>-reduce` uses `--dependency=afterany:<iter-k-batch>,afterok:<iter-(k-1)-reduce> --kill-on-invalid-dep=yes`.
 - Local execution (no Slurm) runs the same prepare, batch, and reduce functions in-process so
 the fan-out path matches single-job `result.json` on energy and `subspace_dim` for
 identical inputs.
