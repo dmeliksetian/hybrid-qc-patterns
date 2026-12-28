@@ -1,6 +1,8 @@
 # Pattern: Sample syndromes, decode at scale
 
-Status: **proposed, nothing implemented.** Design: [docs/pattern-03-design.md](../../docs/pattern-03-design.md).
+Status: **in progress.** The syndrome generator is implemented; the decode and collect stages
+and the Slurm scripts are not yet in `main`.
+Design: [docs/pattern-03-design.md](../../docs/pattern-03-design.md).
 
 ## Problem
 Quantum error correction experiments produce huge numbers of syndrome shots that a classical

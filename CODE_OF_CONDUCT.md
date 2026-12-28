@@ -6,9 +6,8 @@ By participating, you agree to uphold it.
 
 ## Reporting
 
-Report unacceptable behavior to the mentor in the project channel or by direct message. If it
+Report unacceptable behavior to the maintainer, Dikran Meliksetian, at
+<dmeliksetian@newhaven.edu>. Project members can also use a direct message. If it
 involves the mentor, or you prefer not to go to them, post in #qamp-support on the QAMP Discord
 and tag @Admin, or use /report to ask for a private support ticket, while the project is part
 of QAMP 2026. Do not email or DM the admins.
-
-TODO(maintainer): add a dedicated contact address before the first public release.

@@ -23,8 +23,10 @@ from the project's mentees and maintainers.
 
 ## When you are stuck
 
-Ask early, in [the project channel on Discord](https://discord.com/channels/1275388429231984640/1571955824056733716). Say what you were trying to do, what you tried, and paste the
-exact error text. A question asked after 30 minutes of being stuck is better than one asked
+Ask early, in the project channel on Discord, or in a
+[GitHub issue](https://github.com/dmeliksetian/hybrid-qc-patterns/issues) if you are
+not on the project team. Say what you were trying to do, what you tried, and paste the exact
+error text (remove any credentials first). A question asked after 30 minutes of being stuck is better than one asked
 after two days.
 
 ## Adding a pattern
