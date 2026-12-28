@@ -4,7 +4,7 @@ Hybrid Workflow Patterns for Qiskit Developers: a catalog of tested, copy-adapta
 patterns for running hybrid quantum-classical workloads on Slurm-managed HPC systems,
 plus a small helper library (`hybrid_patterns`) that handles the plumbing.
 
-> Status: early skeleton, started as a Qiskit Advocate Mentorship Program (QAMP 2026) project.
+> Status: early and under active development, started as a Qiskit Advocate Mentorship Program (QAMP 2026) project.
 
 **New here?** Start with [ONBOARDING.md](ONBOARDING.md): access, setup, and a reading order for
 your first day. See also the [glossary](docs/glossary.md) and the
@@ -16,8 +16,8 @@ your first day. See also the [glossary](docs/glossary.md) and the
 |---|---------|-----------------|--------|
 | 1 | Sample, then post-process (SQD/Dice-style) | dependency chain (`--dependency=afterok`) | MVP |
 | 2 | Batch fan-out | job arrays | MVP |
-| 3 | Sample syndromes, decode at scale | job array over shot chunks | proposed |
-| 4 | Variational loop | one allocation vs chained jobs with checkpoints | planned |
+| 3 | Sample syndromes, decode at scale | job array over shot chunks | in progress |
+| 4 | Variational loop | one allocation vs chained jobs with checkpoints | in progress |
 | 5 | Error-mitigation wrapper | wraps patterns 1-4 | stretch |
 | 6 | Decompose, route, reassemble | arrays plus one multi-circuit QPU job, retrieved later | proposed |
 

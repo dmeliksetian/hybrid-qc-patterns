@@ -1,6 +1,6 @@
 # Design proposal: Pattern 1, Sample then post-process
 
-Status: **approved spec, for the mentees to implement.** Not implemented in this repo.
+Status: **implemented** in [patterns/01-sample-then-postprocess](../patterns/01-sample-then-postprocess/README.md).
 Decisions below are resolved by the mentor. Library helpers listed under "Library surface"
 already exist in `src/hybrid_patterns/`.
 
