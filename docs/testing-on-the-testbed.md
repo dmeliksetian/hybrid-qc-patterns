@@ -12,14 +12,15 @@ This page only lists what matters for this repo; the cluster's own docs cover th
 - [UPGRADING.md](https://github.com/dmeliksetian/slurm-qiskit-cluster/blob/v0.3.1/UPGRADING.md):
   the QRMI rename (below)
 
-> On 2026-12-18, all eight simulator integration tests from commit `be3ce02` passed in 187.2 s
+> On 2026-12-30, all nine simulator integration tests from commit `be3ce02` passed in 292.84 s
 > on the v0.3.1 Slurm testbed with Python 3.12.16, pytest 9.0.2, Qiskit 2.6.2, and Aer 0.18.2.
 > `tests/test_slurm_chain_integration.py` exercises the `submit.sh` scripts in
 > `examples/two_stage_chain`, `examples/array_fan_out`, and `patterns/02-batch-fan-out`,
 > including the failure path for each workflow (e.g., `test_job_array_fan_out`, 
 > `test_collect_fails_when_chunk_statuses_are_missing`).
-> `tests/test_patterns/01-sample-then-postprocessing/test_sqd_integration.py` 
-> tests Pattern 1 workflow (`test_sqd_chain_runs_in_order` and `test_sqd_failed_sample_cancels_postprocess`).
+> `tests/test_patterns/01-sample-then-postprocessing/test_sqd_integration.py` and 
+> `tests/test_patterns/01-sample-then-postprocessing/test_sqd_fanout.py`
+> tests Pattern 1 workflow (e.g., `test_sqd_chain_runs_in_order` and `test_sqd_failed_sample_cancels_postprocess`).
 > The manual SIGTERM check has a separate result below.
 > 
 > Pattern 1 (SQD, 2026-12-20): `ibm_fez`, 128 shots (`quantum` sample, `normal` postprocess), 

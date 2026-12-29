@@ -37,13 +37,39 @@ SIAM integrals/exact reference energy, runs `run_sqd_postprocess` (`qiskit-addon
 iteratively refine orbital occupancies and diagonalize subsampled CI subspace, writes
 `result.json`, and records stage provenance.
 
+## Optional SQD job-array fan-out (`--fanout`)
+
+Pass `--fanout` to `submit.sh` (or `run_local.py`) to run SQD iterations across Slurm
+job arrays (`iter-1-prepare`, `iter-<k>-batch` arrays, and `iter-<k>-reduce` stages)
+while keeping the single-job `postprocess` path as the default.
+
 ## How to run
-1. Locally on a simulator (no Slurm needed):
-   `python patterns/01-sample-then-postprocess/run_local.py --root /tmp/hybrid-runs`
-2. On the Slurm testbed, with the root on the shared filesystem:
-   `patterns/01-sample-then-postprocess/submit.sh /shared/data/hybrid-runs`
-3. On the Slurm testbed with QPU, with the root on the shared filesystem:
-   `HYBRID_BACKEND=ibm-quantum-compute-service QPU_PARTITION=quantum QPU_GRES=qpu:1 QPU_NAME=<qpu> patterns/01-sample-then-postprocess/submit.sh /shared/data/hybrid-runs --shots 128`
+1. Locally on a simulator without fanout (no Slurm needed):
+   ```bash
+   python patterns/01-sample-then-postprocess/run_local.py --root /tmp/hybrid-runs
+   ```
+2. Locally on a simulator with fanout (no Slurm needed):
+   ```bash
+   python patterns/01-sample-then-postprocess/run_local.py --root /tmp/hybrid-runs --fanout
+   ```
+3. On the Slurm testbed, with the root on the shared filesystem:
+   ```bash
+   patterns/01-sample-then-postprocess/submit.sh /shared/data/hybrid-runs
+   ```
+4. On the Slurm testbed, with the root on the shared filesystem and fanout:
+   ```bash
+   patterns/01-sample-then-postprocess/submit.sh /shared/data/hybrid-runs --fanout
+   ```
+5. On the Slurm testbed with QPU, with the root on the shared filesystem:
+   ```bash
+   HYBRID_BACKEND=ibm-quantum-compute-service QPU_PARTITION=quantum QPU_GRES=qpu:1 QPU_NAME=<qpu> \
+   patterns/01-sample-then-postprocess/submit.sh /shared/data/hybrid-runs
+   ```
+6. On the Slurm testbed with QPU, with the root on the shared filesystem:
+   ```bash
+   HYBRID_BACKEND=ibm-quantum-compute-service QPU_PARTITION=quantum QPU_GRES=qpu:1 QPU_NAME=<qpu> \
+   patterns/01-sample-then-postprocess/submit.sh /shared/data/hybrid-runs --fanout
+   ```
 
 ## Tradeoffs
 - The only coupling between stages is the run directory, so there is no in-memory state to
@@ -65,6 +91,7 @@ A run directory `<root>/<run_id>/` containing:
 ## Testing
 Implemented: `tests/test_patterns/01-sample-then-postprocess/test_chain.py` (local run, overwrite refusal, `submit.sh`
 against a fake `sbatch`) and an integration test in `tests/test_patterns/01-sample-then-postprocess/test_sqd_integration.py`.
+`tests/test_patterns/01-sample-then-postprocess/test_sqd_fanout.py` containing unit and integration tests for fanout option.
 
 Integration test on Slurm testbed passed using Aer. SQD `energy` is near -4.27155 against
 `exact_energy` near -10.87028 when `subspace_dim` is 25, `num_orbitals` is 6, and
