@@ -13,4 +13,4 @@ source /shared/pyenv/bin/activate
 export PYTHONPATH="$SLURM_SUBMIT_DIR/../../src:${PYTHONPATH:-}"
 
 # RUN_DIR is exported by submit.sh
-python -u postprocess.py --run-dir "$RUN_DIR"
+python -u postprocess.py --run-dir "$RUN_DIR" "$@"

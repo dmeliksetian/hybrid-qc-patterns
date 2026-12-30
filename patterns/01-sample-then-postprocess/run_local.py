@@ -68,6 +68,16 @@ def run_local(
             str(HERE / "postprocess.py"),
             "--run-dir",
             str(run.path),
+            "--num-iterations",
+            str(num_iterations),
+            "--num-batches",
+            str(num_batches),
+            "--samples-per-batch",
+            str(samples_per_batch),
+            "--max-davidson-cycles",
+            str(max_davidson_cycles),
+            "--seed",
+            str(sqd_seed),
             *(postprocess_args or []),
         ]
         subprocess.run(post_cmd, check=True)

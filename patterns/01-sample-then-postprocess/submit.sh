@@ -79,20 +79,36 @@ if [ "${HYBRID_BACKEND:-aer}" = "ibm-quantum-compute-service" ]; then
     SAMPLE_ARGS_CFG=(--partition="$QPU_PARTITION" --gres="$QPU_GRES" --qpu="$QPU_NAME")
 fi
 
+SUBMITTED_JOBS=()
+cancel_submitted() {
+    if [ "${#SUBMITTED_JOBS[@]}" -gt 0 ]; then
+        scancel "${SUBMITTED_JOBS[@]}" 2>/dev/null || true
+    fi
+}
+
 if [ "$FANOUT" -eq 0 ]; then
     # Run directory: manifest.json plus logs/ (Slurm will not create the --output directory).
     RUN_DIR=$(PYTHONPATH=../../src python -m hybrid_patterns.rundir new "$ROOT" sample postprocess)
     # sbatch passes the submit environment to the job, so the stages see RUN_DIR.
     export RUN_DIR
 
+    POST_ARGS_SQD=(
+        --num-iterations "$NUM_ITERATIONS"
+        --num-batches "$NUM_BATCHES"
+        --samples-per-batch "$SAMPLES_PER_BATCH"
+        --max-davidson-cycles "$MAX_DAVIDSON_CYCLES"
+        --seed "$SQD_SEED"
+    )
+
     SAMPLE=$(sbatch --parsable "${SAMPLE_ARGS_CFG[@]}" \
         --output="$RUN_DIR/logs/%j-sample.out" \
         sample.sbatch "${SAMPLE_ARGS[@]}")
+    SUBMITTED_JOBS+=("$SAMPLE")
 
     POSTPROCESS=$(sbatch --parsable "${POST_ARGS[@]}" \
         --output="$RUN_DIR/logs/%j-postprocess.out" \
         --dependency=afterok:"$SAMPLE" --kill-on-invalid-dep=yes \
-        postprocess.sbatch) || { scancel "$SAMPLE"; exit 1; }
+        postprocess.sbatch "${POST_ARGS_SQD[@]}") || { cancel_submitted; exit 1; }
 
     echo "run dir: $RUN_DIR"
     echo "sample job: $SAMPLE"
@@ -140,11 +156,14 @@ PY
 SAMPLE=$(sbatch --parsable "${SAMPLE_ARGS_CFG[@]}" \
     --output="$RUN_DIR/logs/%j-sample.out" \
     sample.sbatch "${SAMPLE_ARGS[@]}")
+SUBMITTED_JOBS+=("$SAMPLE")
 
+export ITERATION=1
 PREP_1=$(sbatch --parsable --partition="$PARTITION" \
     --output="$RUN_DIR/logs/%j-iter-1-prepare.out" \
     --dependency=afterok:"$SAMPLE" --kill-on-invalid-dep=yes \
-    --wrap="PYTHONPATH=../../src python sqd_fanout.py --run-dir '$RUN_DIR' --mode prepare --iteration 1")
+    prepare.sbatch) || { cancel_submitted; exit 1; }
+SUBMITTED_JOBS+=("$PREP_1")
 
 ARRAY_SPEC="0-$((NUM_BATCHES - 1))"
 PREV_RED=""
@@ -155,21 +174,29 @@ for ((k = 1; k <= NUM_ITERATIONS; k++)); do
             --array="$ARRAY_SPEC" \
             --output="$RUN_DIR/logs/%A_%a-iter-1-batch.out" \
             --dependency=afterok:"$PREP_1" --kill-on-invalid-dep=yes \
-            --wrap="PYTHONPATH=../../src python sqd_fanout.py --run-dir '$RUN_DIR' --mode batch --iteration 1")
+            batch.sbatch) || { cancel_submitted; exit 1; }
+        SUBMITTED_JOBS+=("$BATCH_JOB")
+
         RED_JOB=$(sbatch --parsable --partition="$PARTITION" \
             --output="$RUN_DIR/logs/%j-iter-1-reduce.out" \
             --dependency=afterany:"$BATCH_JOB" --kill-on-invalid-dep=yes \
-            --wrap="PYTHONPATH=../../src python sqd_fanout.py --run-dir '$RUN_DIR' --mode reduce --iteration 1")
+            reduce.sbatch) || { cancel_submitted; exit 1; }
+        SUBMITTED_JOBS+=("$RED_JOB")
     else
+        export ITERATION="$k"
+
         BATCH_JOB=$(sbatch --parsable --partition="$PARTITION" \
             --array="$ARRAY_SPEC" \
             --output="$RUN_DIR/logs/%A_%a-iter-${k}-batch.out" \
             --dependency=afterok:"$PREV_RED" --kill-on-invalid-dep=yes \
-            --wrap="PYTHONPATH=../../src python sqd_fanout.py --run-dir '$RUN_DIR' --mode batch --iteration '$k'")
+            batch.sbatch) || { cancel_submitted; exit 1; }
+        SUBMITTED_JOBS+=("$BATCH_JOB")
+
         RED_JOB=$(sbatch --parsable --partition="$PARTITION" \
             --output="$RUN_DIR/logs/%j-iter-${k}-reduce.out" \
             --dependency=afterany:"$BATCH_JOB",afterok:"$PREV_RED" --kill-on-invalid-dep=yes \
-            --wrap="PYTHONPATH=../../src python sqd_fanout.py --run-dir '$RUN_DIR' --mode reduce --iteration '$k'")
+            reduce.sbatch) || { cancel_submitted; exit 1; }
+        SUBMITTED_JOBS+=("$RED_JOB")
     fi
     PREV_RED="$RED_JOB"
 done
