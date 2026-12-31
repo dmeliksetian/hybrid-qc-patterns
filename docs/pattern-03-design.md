@@ -112,7 +112,6 @@ chunk is re-run by resubmitting its task and then collect.
   
   | Library | Version |
   |---|---|
-  | beliefmatching    | 0.2.0 |
   | fusion_blossom    | 0.2.13 |
   | ldpc              | 3.0.0 |
   | mwpf              | 0.2.12 |
