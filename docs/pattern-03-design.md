@@ -114,10 +114,9 @@ chunk is re-run by resubmitting its task and then collect.
   |---|---|
   | beliefmatching    | 0.2.0 |
   | fusion_blossom    | 0.2.13 |
-  | ldpc              | 2.4.1 |
+  | ldpc              | 3.0.0 |
   | mwpf              | 0.2.12 |
   | PyMatching        | 2.4.0 |
-  | stimbposd         | 0.2.0 |
   | tesseract_decoder | 0.1.1 |
 
   ![Decoder Speed vs. Accuracy Pareto Plot](pareto.svg)
@@ -126,11 +125,11 @@ chunk is re-run by resubmitting its task and then collect.
   
   | Decoder | Installs in CI | License | Throughput | Latency | LER | Dynamic reweighting |
   |---|---|---|---|---|---|---|
-  | pymatching             | pymatching 2.4.0 | Apache-2.0 |   275,259 shots/s |    3.63 us/shot | LER=0.0029 | per shot |
-  | fusion_blossom         | fusion-blossom 0.2.13 | MIT |     9,734 shots/s |  102.74 us/shot | LER=0.0027 | `dynamic_weights` |
-  | BpLsdDecoder    | ldpc 2.4.1 | MIT |     9,307 shots/s |  107.44 us/shot | LER=0.0030 | `update_channel_probs` |
+  | pymatching             | pymatching 2.4.0 | Apache-2.0 |   552,297 shots/s |    1.81 us/shot | LER=0.0073 | per shot |
+  | fusion_blossom         | fusion-blossom 0.2.13 | MIT |     13,451 shots/s |  74.34 us/shot | LER=0.0069 | `dynamic_weights` |
+  | ldpc_bp_lsd (BpLsdDecoder)    | ldpc 3.0.0 | MIT |     161,970 shots/s |  6.17 us/shot | LER=0.0072 | `update_channel_probs` |
 
-  - *Top candidate*: `BpLsdDecoder` - BP(minsum)+LSD with `update_channel_probs` for continuous soft-LLR decoding.
+  - *Top candidate*: `BpLsdDecoder` - BP(minsum)+LSD with `update_channel_probs` or `update_llrs` for continuous soft-LLR decoding.
   - *Runner up*: `fusion_blossom` - exact MWPM with `dynamic_weights` for integer-scaled soft-LLR decoding.
   - *Reproducibility*
     ```
