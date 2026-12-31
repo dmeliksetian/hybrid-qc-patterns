@@ -1,8 +1,7 @@
 # Onboarding: your first day
 
 This page gets you from "invited" to "first test passing" in about an hour. You need some
-Qiskit; you do not need to know Slurm or HPC yet. Text in double angle brackets that starts with FILL is waiting
-for the maintainer to fill in.
+Qiskit; you do not need to know Slurm or HPC yet.
 
 ## 1. What this project is
 
@@ -22,15 +21,17 @@ Schedule:
 | Milestone | Date |
 |---|---|
 | Kickoff | 23 Nov 2026 |
-| Checkpoint 1 | 16 Dec 2026 (3-minute presentation by one mentee; the trial period ends here) |
+| Checkpoint 1 | 16 Dec 2026 (3-minute presentation by one mentee) |
 | Checkpoint 2 | 18 Jan 2027 (short written report, 500 to 1,000 words) |
 | Final showcase | End of February or beginning of March 2027 (date to be confirmed). The MVP deadline is 23 Feb 2027. |
 
 ## 2. People and channels
 
 - **Mentor:** Dikran Meliksetian (GitHub: [@dmeliksetian](https://github.com/dmeliksetian))
-- **Chat channel:** [the project channel on Discord](https://discord.com/channels/1275388429231984640/1571955824056733716)
-- **Weekly call (60 minutes):** Mondays at 8:00 am Eastern Time (ET). Meeting link: [Zoom](https://unewhaven.zoom.us/j/95822662740?pwd=ZxeLcUutU9iuBYhHO5UQtnmaCkWlDn.1)
+- **Questions:** anyone can open a [GitHub issue](https://github.com/dmeliksetian/hybrid-qc-patterns/issues).
+- **Chat channel (project team):** a private channel on the QAMP Discord. The mentor shares the link.
+- **Weekly call (project team, 60 minutes):** Mondays at 8:00 am Eastern Time (ET). The meeting link is
+  in the Discord channel; please do not post it here.
 - **Program admins:** Radha Pyari Sandhir (GitHub: [@quantum-kittens](https://github.com/quantum-kittens))
 
 ## 3. Get access
@@ -63,12 +64,13 @@ What you should see:
 - `pip install` finishes without errors. The `dev` extra includes the tests, `ruff`, and the
   Aer simulator.
 - `ruff check .` prints `All checks passed!`.
-- `pytest` ends with a line like `53 passed, 4 deselected`. The deselected tests are the
-  integration tests, which need the Slurm testbed.
+- `pytest` ends with a line that counts the tests passed and deselected, with none failed.
+  The deselected tests are the integration tests, which need the Slurm testbed.
 - The last command prints `run dir: /tmp/hybrid-runs/<a timestamp>`. Open `result.json` in that
   folder: it should show `ghz_weight` near 1.0.
 
-If a command fails, paste the full error in [the project channel on Discord](https://discord.com/channels/1275388429231984640/1571955824056733716).
+If a command fails, paste the full error in the project channel on Discord, or in a GitHub
+issue if you are not on the project team. Remove any credentials first.
 
 **Optional: run `ruff` automatically before each commit.** The `dev` extra includes
 [`pre-commit`](https://pre-commit.com/). To switch it on, run this once inside the repository:
@@ -105,9 +107,8 @@ and so on) and links to the official Slurm documentation.
 
 ## 7. Your first task
 
-Tasks are GitHub issues. The mentor assigns them; see the suggested order in
-[`docs/seed-issues.md`](docs/seed-issues.md) (section "Dependencies and suggested split"). The
-workflow, from claiming an issue to review, is in [`CONTRIBUTING.md`](CONTRIBUTING.md).
+Tasks are GitHub issues, and the mentor assigns them. The workflow, from claiming an
+issue to review, is in [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 A task is **done** when the checklist in the pull request template is ticked: `ruff check .`
 and `pytest` pass, tests cover the change, the docs match, and there are no secrets in the diff.

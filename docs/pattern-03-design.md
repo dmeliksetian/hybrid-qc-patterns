@@ -1,7 +1,7 @@
 # Design: Pattern 3, Sample syndromes, decode at scale
 
-Status: **proposed, nothing implemented.** Stretch candidate, suggested for a mentee interested
-in quantum error correction (QEC). Every item marked **Open** is undecided.
+Status: **in progress.** The syndrome generator is implemented; the decode and collect stages
+and the Slurm scripts are not yet in `main`. Every item marked **Open** is undecided.
 
 ## Goal
 Show the workflow "produce many QEC syndrome shots, decode them in parallel with a classical

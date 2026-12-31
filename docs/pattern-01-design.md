@@ -1,6 +1,6 @@
 # Design proposal: Pattern 1, Sample then post-process
 
-Status: **approved spec, for the mentees to implement.** Not implemented in this repo.
+Status: **implemented** in [patterns/01-sample-then-postprocess](../patterns/01-sample-then-postprocess/README.md).
 Decisions below are resolved by the mentor. Library helpers listed under "Library surface"
 already exist in `src/hybrid_patterns/`.
 
@@ -94,6 +94,90 @@ the samples cover the space, so tests should assert the variational bound, not t
    Do not confuse it with `/data`, a *different* named volume (`slurm_jobdir`).
    Partitions (slurm.conf.template): `normal` (c1, c2), `quantum` (q1, 30 min cap).
 4. Layout as proposed.
+
+## Optional SQD fan-out (`--fanout`)
+When `--fanout` is passed to `submit.sh` (the single-job `postprocess` path remains the
+default), SQD diagonalizations scale out across Slurm job arrays while preserving
+iteration-to-iteration occupancy coupling:
+
+```text
+sample
+  --afterok--> prepare-1 (normal partition)
+  --afterok--> iter-1-batch (array 0..B-1)
+  --afterany--> iter-1-reduce (+ prepare-2)
+  --afterok:iter-1-reduce--> iter-2-batch (array 0..B-1)
+  --afterany:iter-2-batch,afterok:iter-1-reduce--> iter-2-reduce (+ prepare-3)
+  ...
+  --afterok:iter-(N-1)-reduce--> iter-N-batch (array 0..B-1)
+  --afterany:iter-N-batch,afterok:iter-(N-1)-reduce--> iter-N-reduce --> result.json
+```
+
+### Run directory additions
+```text
+runs/<run_id>/
+  sqd_config.json                      persisted SQD settings (num_iterations, num_batches, samples_per_batch, max_davidson_cycles, sqd_seed)
+  batches/<iter>/<b>.npz               pre-subsampled batch inputs for iteration <iter>, batch <b>
+  out/<iter>/<b>.json                  batch result (energy, subspace_dim, occupancies)
+  state/iter-<k>-reduce.json           best energy so far, corresponding subspace_dim, and occupancies for next iteration
+  tasks/<stage>/<id>.provenance.json   per-task provenance from provenance.record_task_provenance
+```
+
+### Stages and manifest keys
+In fan-out mode, per-iteration stage keys (`iter-1-prepare`, `iter-1-batch`, `iter-1-reduce`,
+`iter-2-batch`, `iter-2-reduce`, …) replace `postprocess` in `manifest.json`; `submit.sh --fanout`
+creates all of them with status `pending` when initializing the run directory. The default
+single-job path keeps `postprocess`.
+1. **Prepare step**(shared helper function):
+    - Iteration 1 runs as its own small Slurm job on the `normal` partition after `sample`
+     (so hardware runs do not hold QPU resources for classical work and batches can be
+     regenerated without re-sampling).
+    - Iterations `k >= 2` run the same prepare function at the end of `reduce <k-1>`.
+    - Recovers configurations from `samples.json` using the prior iteration's `occupancies`
+     (uniform on iteration 1), post-selects, and recreates the RNG from `sqd_seed`
+     (defaulting to the run's seed when not separately configured): iteration `1` skips
+     no draws and uses the first draw for `subsample_batch`; iteration `k >= 2` skips
+     `2k - 3` draws, then uses one draw for `recover_configurations` and one draw for
+     `subsample_batch` to match single-job `run_sqd_postprocess` parity.
+    - Atomically writes each batch input to `batches/<iter>/<b>.npz`.
+2. **Batch task**(`iter-<k>-batch`, array task `b` for `0..num_batches-1`):
+    - Reads `batches/<iter>/<b>.npz`, runs SCI diagonalization, and atomically writes
+     `out/<iter>/<b>.json` (`energy`, `subspace_dim`, `occupancies`).
+    - Writes per-task provenance via `provenance.record_task_provenance`.
+3. **Reduce step** (`iter-<k>-reduce`):
+    - Runs even if a batch task fails (`afterany`), and calls `run.summarize("iter-<k>-batch", ...)`
+     first, before reading `out/<iter>/<b>.json` or writing any state or `result.json`, 
+     so a failed batch or summary check does not leave a partial `result.json` or trigger
+     downstream work.
+    - Checks every `out/<iter>/<b>.json` for existence and validity; if any batch is 
+     missing or failed, records the failure in `manifest.json` and exits non-zero 
+     without writing `result.json` or starting the next iteration's batches.
+    - Compares candidate batch energies against the running best (`best_energy`, 
+     `best_subspace_dim` carried from `state/iter-<k-1>-reduce.json`) and persists 
+     `best_energy`, `best_subspace_dim`, and `occupancies` separately in `state/iter-<k>-reduce.json`.
+    - Run prepare for `<k+1>` when more iterations remain, and updates `manifest.json`
+     for the reduce stage via `run.summarize(...)`.
+    - On the final iteration, writes `result.json` in the existing single-job schema
+     using the tracked best `energy` and `subspace_dim`.
+
+### Settings and submission
+- Extra CLI arguments passed to `submit.sh` are forwarded to sample.py (so `--seed`
+remains the sampling seed). `submit.sh` reads `HYBRID_SQD_NUM_BATCHES` and
+`HYBRID_SQD_NUM_ITERATIONS` (with optional `--num-batches` / `--num-iterations` flags
+stripped before forwarding) to size the job arrays and dependency chain.
+- `sqd_config.json` intentionally omits `num_orbitals` and `nelec` (which already live in
+`samples.json` and are unknown to `submit.sh`). It stores the SQD-specific controls:
+`num_iterations`, `num_batches`, `samples_per_batch`, `max_davidson_cycles`, and
+`sqd_seed` (populated from `HYBRID_SQD_*` env vars or matching CLI/config defaults,
+falling back to the run's `seed` for `sqd_seed`).
+- Dependency wiring:
+  - `sample --afterok--> prepare-1 --afterok--> iter-1-batch`
+  - `iter-1-batch --afterany--> iter-1-reduce`
+  -  For `k >= 2`: `reduce <k-1>` runs prepare for `k` at its end, `iter-<k>-batch` uses
+`--dependency=afterok:<iter-(k-1)-reduce> --kill-on-invalid-dep=yes`, and
+`iter-<k>-reduce` uses `--dependency=afterany:<iter-k-batch>,afterok:<iter-(k-1)-reduce> --kill-on-invalid-dep=yes`.
+- Local execution (no Slurm) runs the same prepare, batch, and reduce functions in-process so
+the fan-out path matches single-job `result.json` on energy and `subspace_dim` for
+identical inputs.
 
 ## Out of scope
 Second post-processing workload (open question), mitigation wrapper, session-based (simulator-only)
