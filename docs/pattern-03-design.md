@@ -150,8 +150,9 @@ chunk is re-run by resubmitting its task and then collect.
   - **Output format**: compressed .npz chunks.
     - **Schema**: detectors, observables, final_data, soft_llrs (optional).
     - **Chunk size:** `5,000` shots/chunk (10 chunks for `50,000` shots total; a few MB per chunk on disk/RAM).
-- **Noise-agnostic priors**
-  - The `calibrate` stage estimates edge priors empirically from detector spin correlations (no analytical DEM needed), so it works identically on simulated and QPU noise.
+- **Empirical priors**
+  - The `calibrate` stage estimates edge priors empirically from detector spin correlations (no analytical DEM needed). The estimator assumes independent, graph-like (weight $\le 2$) errors.
+  - For the simulator, it recovers the exact error probabilities. On a real QPU, leakage and crosstalk break these assumptions, though it still provides useful effective priors for decoding.
   - *Reproducibility*
     ```bash
     git clone https://github.com/marcosj/qpu_priors
@@ -162,9 +163,8 @@ chunk is re-run by resubmitting its task and then collect.
     python priors.py
     ```
 
-- **Hardware path (verified; optional extra)**
+- **Hardware path (unverified; optional extra)**
   - Dynamic repetition-code circuits (`measure` + `reset`) are supported in **Job** and **Batch** mode on Open Plan Heron and fake backends, using the `Executor` primitive with a custom program.
-  - `qrmi`'s `ExecutorSampler` is unverified; hardware remains optional.
   - *Reproducibility*
     ```bash
     git clone https://github.com/marcosj/iq2llr
@@ -174,7 +174,11 @@ chunk is re-run by resubmitting its task and then collect.
     pip install -r requirements.txt
     python qpu.py -d 5 -r 4 --shots 16 -o data/rep_d5_r4.npz
     python viz.py data/rep_d5_r4.npz
-    ```- **Scope.** Repetition code only at first; surface code, up to distance 5, can be added later.
+    ```
+
+  - `Executor` has not yet been verified on the testbed with `--qrmi` (deferred to #24); hardware remains optional.
+
+- **Scope.** Repetition code only at first; surface code, up to distance 5, can be added later.
 
 ## Out of scope
 Real-time or low-latency decoding, full surface-code experiments, sessions, and claims about
