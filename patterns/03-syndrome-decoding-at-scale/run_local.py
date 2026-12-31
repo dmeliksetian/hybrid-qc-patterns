@@ -7,10 +7,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+from hybrid_patterns.checkpoint import read_json
 from hybrid_patterns.rundir import RunDir
 
 HERE = Path(__file__).resolve().parent
-STAGES = ["generate"]
+STAGES = ["generate", "calibrate", "decode"]
 
 
 def run_local(run):
@@ -18,6 +19,8 @@ def run_local(run):
     for stage in STAGES:
         cmd = [sys.executable, str(HERE / f"{stage}.py"), "--run-dir", str(run.path)]
         subprocess.run(cmd, check=True)
+    chunks = read_json(run.path / "chunks.json")
+    run.summarize("decode", expected=[int(c["chunk_id"]) for c in chunks])
 
 
 def main(argv=None):
