@@ -1,9 +1,11 @@
 # Pattern: Variational loop
 
-Status: **local simulator workload implemented; Slurm scripts planned.**
+Status: **single-allocation Slurm workload implemented and verified on the testbed; chained jobs planned.**
 Design: [docs/pattern-04-design.md](../../docs/pattern-04-design.md).
 `optimize.py`, `run_local.py`, and `state.py` implement the checkpointed local loop using
-`checkpoint.atomic_write_json` / `read_json`. Slurm job scripts are not implemented yet.
+`checkpoint.atomic_write_json` / `read_json`. `optimize.sbatch` and `submit.sh` run the loop in
+one Slurm allocation and support resuming from `checkpoint.json`, verified on
+`slurm-qiskit-cluster v0.3.1`. Chained jobs are planned for a follow-up.
 
 ## Problem
 An optimizer calls the quantum step many times, each call depending on the previous result.
@@ -17,10 +19,24 @@ standalone job (each potentially incurring a separate QPU queue wait). See
 [docs/execution-classes.md](../../docs/execution-classes.md).
 
 ## Slurm mechanism
-Planned comparison: one long allocation running the whole loop, versus chained jobs with
-checkpoints between iterations.
+The current implementation runs the whole loop in **one Slurm allocation** with per-iteration
+checkpointing:
 
-TODO for mentee: implement both and write down when to prefer each.
+- `submit.sh` creates the run directory under `ROOT`, atomically writes the initial
+  `checkpoint.json` (iteration `0`), exports `RUN_DIR`, and submits `optimize.sbatch` with
+  `--job-name="optimize-$(basename "$RUN_DIR")"` and `--dependency=singleton` so Slurm
+  serializes jobs for the same run directory (only one writer at a time; no `--export` flag,
+  which crashes `slurmd` on the testbed).
+- `optimize.sbatch` activates `/shared/pyenv`, sets `PYTHONPATH`, and runs
+  `exec python -u optimize.py --run-dir "$RUN_DIR"` so Slurm's `SIGTERM` on timeout or `scancel`
+  reaches Python directly and `RunDir.stage("optimize")` records the failure in `manifest.json`.
+- `submit.sh --resume RUN_DIR` validates the existing run directory and `checkpoint.json`, then
+  resubmits `optimize.sbatch` with the same per-run `--job-name` and `--dependency=singleton` to
+  continue from the last completed iteration. It does not reject a `manifest.json` left at
+  `running` (for example after `SIGKILL`/OOM), and duplicate `--resume` calls queue behind each
+  other instead of running concurrently.
+
+Chained jobs with checkpoints between blocks are planned for a later follow-up and comparison.
 
 ## Quantum step
 Implemented in `optimize.py` using Pattern 2's Estimator setup
@@ -66,7 +82,81 @@ python patterns/04-variational-loop/optimize.py --run-dir /tmp/hybrid-runs/<run_
 ```
 
 ### Slurm testbed
-TODO for mentee: add instructions for the testbed once Slurm scripts are implemented.
+Commands assume the `slurm-qiskit-cluster` **v0.3.1** testbed with this repo synced under
+`/shared/data/<checkout>` (see [docs/testing-on-the-testbed.md](../../docs/testing-on-the-testbed.md)).
+Open a shell on the login node:
+
+```bash
+podman exec -it login bash
+source /shared/pyenv/bin/activate
+cd /shared/data/<checkout>
+```
+
+`submit.sh` reads optional environment variables `PARTITION` (default `normal`), `MAX_ITERATIONS`
+(default `12`, new runs only), and `RUN_ID` (default UTC timestamp, new runs only). Any extra
+arguments are forwarded to `sbatch` before `optimize.sbatch` (for example `--time=00:01:00`).
+
+#### Full run to completion
+```bash
+bash patterns/04-variational-loop/submit.sh /shared/data/hybrid-runs
+```
+
+`submit.sh` prints `run dir: <path>` and `optimize job: <job_id>`. Monitor and inspect the
+finished run:
+
+```bash
+squeue --me
+sacct -X -S now-10minutes -j <job_id> --format=JobID,State,ExitCode
+cat <run_dir>/manifest.json
+cat <run_dir>/checkpoint.json
+cat <run_dir>/result.json
+cat <run_dir>/provenance.json
+```
+
+#### Time-limited run and resume
+Slurm's minimum `--time` limit is 1 minute, while 12 iterations finish in seconds. Use a larger
+`MAX_ITERATIONS` (for example `600`) so the job hits `--time=00:01:00` partway through:
+
+```bash
+# Uninterrupted baseline
+MAX_ITERATIONS=600 RUN_ID=vqe-full \
+  bash patterns/04-variational-loop/submit.sh /shared/data/hybrid-runs
+
+# Time-limited run
+MAX_ITERATIONS=600 RUN_ID=vqe-timed \
+  bash patterns/04-variational-loop/submit.sh /shared/data/hybrid-runs --time=00:01:00
+```
+
+Once `sacct` reports `TIMEOUT` for the timed job, confirm `manifest.json` records `optimize` as
+`failed` with `"terminated by signal 15 (SIGTERM)"`, `checkpoint.json` holds the last completed
+iteration (`0 < completed_iterations < 600`), and `result.json` does not exist yet:
+
+```bash
+sacct -X -S now-10minutes -j <timed_job_id> --format=JobID,State,ExitCode
+cat /shared/data/hybrid-runs/vqe-timed/manifest.json
+cat /shared/data/hybrid-runs/vqe-timed/checkpoint.json
+ls /shared/data/hybrid-runs/vqe-timed/result.json   # expected: No such file or directory
+```
+
+Resume from the checkpoint (do not set `MAX_ITERATIONS` or `RUN_ID` with `--resume`), wait for
+`COMPLETED`, and verify `result.json` matches the uninterrupted run:
+
+```bash
+bash patterns/04-variational-loop/submit.sh --resume /shared/data/hybrid-runs/vqe-timed
+sacct -X -S now-10minutes -j <resume_job_id> --format=JobID,State,ExitCode
+diff -u /shared/data/hybrid-runs/vqe-full/result.json \
+        /shared/data/hybrid-runs/vqe-timed/result.json
+```
+
+#### Integration tests
+Run the automated Pattern 4 integration tests on the login node:
+
+```bash
+PYTHONPATH=src pytest -v -m integration tests/test_slurm_chain_integration.py -k variational_loop
+```
+
+Set `HYBRID_P04_TIMEOUT_ITERATIONS` (default `600`) to tune the iteration count so the timed run
+exceeds `--time=00:01:00` without hitting the per-job polling timeout (`180` s).
 
 ## Tradeoffs
 TODO for mentee: latency per iteration, queue behaviour between chained jobs, checkpoint
@@ -87,9 +177,33 @@ With the default settings (`shots=256`, `seed=42`, `max_iterations=12`, `step_si
 `−1.007`) because of the Estimator's default readout-error mitigation.
 
 ## Testing
-Unit tests are implemented in `tests/test_patterns/04-variational-loop/test_variational_loop.py`
-covering checkpoint validation, stop-and-resume equivalence, fixed-seed convergence on Aer,
-per-iteration seeding, and provenance recording.
+Unit tests in `tests/test_patterns/04-variational-loop/test_variational_loop.py` cover:
 
-TODO for mentee: add a `@pytest.mark.integration` test for the Slurm side once Slurm scripts are
-implemented.
+- Checkpoint validation, stop-and-resume equivalence, fixed-seed convergence on Aer,
+  per-iteration seeding, and provenance recording.
+- `optimize.sbatch` headers and `submit.sh` behavior against a fake `sbatch` (initial checkpoint
+  written before submission, per-run `--job-name` and `--dependency=singleton` flags, default and
+  custom env/flag forwarding including multi-token and spaced flags, `sbatch` failure propagation,
+  relative paths and paths with spaces, `--resume` recovery including runs left as `running`, and
+  rejection of invalid CLI args, env vars, and run directories).
+
+Integration tests in `tests/test_slurm_chain_integration.py` (marked `@pytest.mark.integration`):
+
+- `test_variational_loop_completes`: submits the default 12-iteration run via `submit.sh`, waits
+  for `COMPLETED`, and checks `manifest.json`, `checkpoint.json`, `result.json`, and
+  `provenance.json`.
+- `test_variational_loop_timeout_resumes_to_same_result`: runs an uninterrupted baseline and a
+  `--time=00:01:00` job with matching `RUN_ID` and `MAX_ITERATIONS` (default `600`), verifies
+  `TIMEOUT` with `SIGTERM` recorded in `manifest.json` and a partial checkpoint without
+  `result.json`, then resumes via `--resume` and asserts `checkpoint.json` and `result.json` match
+  the uninterrupted run.
+- `test_variational_loop_double_resume_serializes`: cancels a held initial job, sets
+  `manifest.json` to `running` (simulating `SIGKILL`/OOM), submits `--resume` twice, and verifies
+  both jobs complete sequentially (`job2.Start >= job1.End`), `manifest.json` ends `done`, and
+  `checkpoint.json`/`result.json` match a finished 12-iteration run.
+
+All three integration tests passed on `slurm-qiskit-cluster v0.3.1` using Aer (Python 3.12.16,
+pytest 9.0.2, Qiskit 2.6.2, Aer 0.18.2, `qiskit-ibm-runtime` 0.52.1):
+`test_variational_loop_completes` in `6.49s`,
+`test_variational_loop_timeout_resumes_to_same_result` in `288.28s`, and
+`test_variational_loop_double_resume_serializes` in `8.90s` (`303.71s` total).

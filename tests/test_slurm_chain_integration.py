@@ -47,19 +47,20 @@ def root():
     shutil.rmtree(path, ignore_errors=True)
 
 
-def _submit(root, *sample_args):
+def _submit(*args, script=EXAMPLE / "submit.sh", jobs=("sample", "postprocess"), env=None):
     """Run submit.sh; return (RunDir, job ids, sacct start time just before submission)."""
+    run_env = {
+        k: v
+        for k, v in {**os.environ, "PYTHONPATH": str(SRC), **(env or {})}.items()
+        if v is not None
+    }
     since = (datetime.now().astimezone() - timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%S")
     out = subprocess.run(
-        ["bash", str(EXAMPLE / "submit.sh"), str(root), *sample_args],
-        capture_output=True, text=True, check=True,
-        env={**os.environ, "PYTHONPATH": str(SRC)},
+        ["bash", str(script), *map(str, args)],
+        capture_output=True, text=True, check=True, env=run_env,
     ).stdout
     run = RunDir(re.search(r"^run dir: (.+)$", out, re.MULTILINE).group(1))
-    ids = [
-        re.search(rf"^{k} job: (\d+)$", out, re.MULTILINE).group(1)
-        for k in ("sample", "postprocess")
-    ]
+    ids = [re.search(rf"^{k} job: (\d+)$", out, re.MULTILINE).group(1) for k in jobs]
     return run, ids, since
 
 
@@ -204,3 +205,110 @@ def test_collect_fails_when_chunk_statuses_are_missing(root):
     assert stages["chunk"]["not_done"] == [str(task_id) for task_id in range(expected_tasks)]
     assert not run.tasks("chunk")
     assert not run.result_path.exists()
+
+
+def test_variational_loop_completes(root):
+    """A single-job variational loop finishes and writes checkpoint, result, and provenance."""
+    script = SRC.parent / "patterns" / "04-variational-loop" / "submit.sh"
+    run, (job,), since = _submit(
+        root, script=script, jobs=("optimize",), env={"MAX_ITERATIONS": None, "RUN_ID": None}
+    )
+    rows = _wait([job], since)
+    assert rows[job][1] == "COMPLETED", rows
+    assert run.manifest()["stages"]["optimize"]["status"] == "done"
+
+    checkpoint = read_json(run.path / "checkpoint.json")
+    result = read_json(run.result_path)
+    assert checkpoint["completed_iterations"] == 12
+    assert result == {
+        "completed_iterations": 12,
+        "last": checkpoint["last"],
+        "best": checkpoint["best"],
+    }
+    assert abs(result["last"]["theta"] - pi) < 0.1
+
+    prov = read_json(run.provenance_path)["optimize"]
+    assert prov["backend"] == "aer_simulator_from(fake_manila)"
+    assert prov["seed"] == 42 and prov["shots"] == 256
+
+
+def test_variational_loop_timeout_resumes_to_same_result(root):
+    """A time-limited run records SIGTERM, checkpoints, and resumes to the same result."""
+    script = SRC.parent / "patterns" / "04-variational-loop" / "submit.sh"
+    max_iters = int(os.environ.get("HYBRID_P04_TIMEOUT_ITERATIONS", "600"))
+    common = {"MAX_ITERATIONS": str(max_iters), "RUN_ID": "vqe-timeout"}
+
+    full, (full_job,), full_since = _submit(
+        root / "full", script=script, jobs=("optimize",), env=common
+    )
+    full_rows = _wait([full_job], full_since)
+    assert full_rows[full_job][1] == "COMPLETED", full_rows
+
+    timed, (timed_job,), timed_since = _submit(
+        root / "timed", "--time=00:01:00", script=script, jobs=("optimize",), env=common
+    )
+    timed_rows = _wait([timed_job], timed_since)
+    assert timed_rows[timed_job][1].startswith("TIMEOUT"), timed_rows
+    stage = timed.manifest()["stages"]["optimize"]
+    assert stage["status"] == "failed" and "SIGTERM" in stage.get("error", ""), stage
+    partial = read_json(timed.path / "checkpoint.json")
+    assert 0 < partial["completed_iterations"] < max_iters
+    assert partial["last"] is not None and partial["best"] is not None
+    assert not timed.result_path.exists()
+
+    resumed, (resume_job,), resume_since = _submit(
+        "--resume", timed.path,
+        script=script, jobs=("optimize",), env={"MAX_ITERATIONS": None, "RUN_ID": None},
+    )
+    assert resumed.path == timed.path
+    resume_rows = _wait([resume_job], resume_since)
+    assert resume_rows[resume_job][1] == "COMPLETED", resume_rows
+    assert timed.manifest()["stages"]["optimize"]["status"] == "done"
+    assert read_json(timed.path / "checkpoint.json") == read_json(full.path / "checkpoint.json")
+    assert read_json(timed.result_path) == read_json(full.result_path)
+
+
+def test_variational_loop_double_resume_serializes(root):
+    """Two --resume calls on a 'running' run serialize via singleton and complete cleanly."""
+    script = SRC.parent / "patterns" / "04-variational-loop" / "submit.sh"
+    # Create a real run dir and initial checkpoint via submit.sh, then cancel the held job
+    # so no active Slurm job remains before testing --resume.
+    run, (held_job,), since = _submit(
+        root, "--hold",
+        script=script, jobs=("optimize",),
+        env={"MAX_ITERATIONS": "12", "RUN_ID": f"vqe-double-{root.name}"},
+    )
+    subprocess.run(["scancel", held_job], check=True)
+    held_rows = _wait([held_job], since)
+    assert held_rows[held_job][1].startswith("CANCELLED"), held_rows
+
+    # Simulate a SIGKILL/OOM crash that left manifest.json stuck at "running".
+    run.mark("optimize", "running")
+
+    # Submit two --resume jobs back-to-back; both share the same per-run --job-name with
+    # --dependency=singleton, so Slurm must queue job2 until job1 ends.
+    resume_env = {"MAX_ITERATIONS": None, "RUN_ID": None}
+    r1, (job1,), resume_since = _submit(
+        "--resume", run.path, script=script, jobs=("optimize",), env=resume_env
+    )
+    r2, (job2,), _ = _submit(
+        "--resume", run.path, script=script, jobs=("optimize",), env=resume_env
+    )
+    assert r1.path == r2.path == run.path
+
+    rows = _wait([job1, job2], resume_since)
+    assert rows[job1][1] == "COMPLETED" and rows[job2][1] == "COMPLETED", rows
+    # sacct rows are [JobID, State, Start, End]; verify job2 started only after job1 ended
+    # (using >= because sacct timestamps have 1-second resolution).
+    assert datetime.fromisoformat(rows[job2][2]) >= datetime.fromisoformat(rows[job1][3]), rows
+    assert run.manifest()["stages"]["optimize"]["status"] == "done"
+
+    checkpoint = read_json(run.path / "checkpoint.json")
+    result = read_json(run.result_path)
+    assert checkpoint["completed_iterations"] == 12
+    assert result == {
+        "completed_iterations": 12,
+        "last": checkpoint["last"],
+        "best": checkpoint["best"],
+    }
+    assert abs(result["last"]["theta"] - pi) < 0.1
