@@ -23,13 +23,18 @@ The current implementation runs the whole loop in **one Slurm allocation** with 
 checkpointing:
 
 - `submit.sh` creates the run directory under `ROOT`, atomically writes the initial
-  `checkpoint.json` (iteration `0`), exports `RUN_DIR`, and submits `optimize.sbatch` (no
-  `--export` flag, which crashes `slurmd` on the testbed).
+  `checkpoint.json` (iteration `0`), exports `RUN_DIR`, and submits `optimize.sbatch` with
+  `--job-name="optimize-$(basename "$RUN_DIR")"` and `--dependency=singleton` so Slurm
+  serializes jobs for the same run directory (only one writer at a time; no `--export` flag,
+  which crashes `slurmd` on the testbed).
 - `optimize.sbatch` activates `/shared/pyenv`, sets `PYTHONPATH`, and runs
   `exec python -u optimize.py --run-dir "$RUN_DIR"` so Slurm's `SIGTERM` on timeout or `scancel`
   reaches Python directly and `RunDir.stage("optimize")` records the failure in `manifest.json`.
 - `submit.sh --resume RUN_DIR` validates the existing run directory and `checkpoint.json`, then
-  resubmits `optimize.sbatch` to continue from the last completed iteration.
+  resubmits `optimize.sbatch` with the same per-run `--job-name` and `--dependency=singleton` to
+  continue from the last completed iteration. It does not reject a `manifest.json` left at
+  `running` (for example after `SIGKILL`/OOM), and duplicate `--resume` calls queue behind each
+  other instead of running concurrently.
 
 Chained jobs with checkpoints between blocks are planned for a later follow-up and comparison.
 
@@ -177,9 +182,10 @@ Unit tests in `tests/test_patterns/04-variational-loop/test_variational_loop.py`
 - Checkpoint validation, stop-and-resume equivalence, fixed-seed convergence on Aer,
   per-iteration seeding, and provenance recording.
 - `optimize.sbatch` headers and `submit.sh` behavior against a fake `sbatch` (initial checkpoint
-  written before submission, default and custom env/flag forwarding including multi-token and
-  spaced flags, `sbatch` failure propagation, relative paths and paths with spaces, `--resume`
-  recovery, and rejection of invalid CLI args, env vars, and run directories).
+  written before submission, per-run `--job-name` and `--dependency=singleton` flags, default and
+  custom env/flag forwarding including multi-token and spaced flags, `sbatch` failure propagation,
+  relative paths and paths with spaces, `--resume` recovery including runs left as `running`, and
+  rejection of invalid CLI args, env vars, and run directories).
 
 Integration tests in `tests/test_slurm_chain_integration.py` (marked `@pytest.mark.integration`):
 
@@ -191,8 +197,13 @@ Integration tests in `tests/test_slurm_chain_integration.py` (marked `@pytest.ma
   `TIMEOUT` with `SIGTERM` recorded in `manifest.json` and a partial checkpoint without
   `result.json`, then resumes via `--resume` and asserts `checkpoint.json` and `result.json` match
   the uninterrupted run.
+- `test_variational_loop_double_resume_serializes`: cancels a held initial job, sets
+  `manifest.json` to `running` (simulating `SIGKILL`/OOM), submits `--resume` twice, and verifies
+  both jobs complete sequentially (`job2.Start >= job1.End`), `manifest.json` ends `done`, and
+  `checkpoint.json`/`result.json` match a finished 12-iteration run.
 
-Both integration tests passed on `slurm-qiskit-cluster v0.3.1` using Aer (Python 3.12.16,
+All three integration tests passed on `slurm-qiskit-cluster v0.3.1` using Aer (Python 3.12.16,
 pytest 9.0.2, Qiskit 2.6.2, Aer 0.18.2, `qiskit-ibm-runtime` 0.52.1):
-`test_variational_loop_completes` in `8.68s` and
-`test_variational_loop_timeout_resumes_to_same_result` in `284.17s`.
+`test_variational_loop_completes` in `6.49s`,
+`test_variational_loop_timeout_resumes_to_same_result` in `288.28s`, and
+`test_variational_loop_double_resume_serializes` in `8.90s` (`303.71s` total).

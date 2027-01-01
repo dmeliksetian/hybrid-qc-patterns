@@ -5,8 +5,9 @@
 #SBATCH --cpus-per-task=1
 #SBATCH --partition=normal
 #SBATCH --time=00:10:00
-# --output is added by submit.sh (it depends on the run). A --partition or --time
-# on the sbatch command line overrides the lines above.
+# --dependency=singleton and --output are added by submit.sh, which also overrides
+# --job-name per run. A --partition or --time on the sbatch command line overrides
+# the lines above.
 set -euo pipefail
 
 # Testbed environment; edit for your site. hybrid_patterns is not installed there,

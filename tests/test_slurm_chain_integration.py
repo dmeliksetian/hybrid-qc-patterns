@@ -266,3 +266,49 @@ def test_variational_loop_timeout_resumes_to_same_result(root):
     assert timed.manifest()["stages"]["optimize"]["status"] == "done"
     assert read_json(timed.path / "checkpoint.json") == read_json(full.path / "checkpoint.json")
     assert read_json(timed.result_path) == read_json(full.result_path)
+
+
+def test_variational_loop_double_resume_serializes(root):
+    """Two --resume calls on a 'running' run serialize via singleton and complete cleanly."""
+    script = SRC.parent / "patterns" / "04-variational-loop" / "submit.sh"
+    # Create a real run dir and initial checkpoint via submit.sh, then cancel the held job
+    # so no active Slurm job remains before testing --resume.
+    run, (held_job,), since = _submit(
+        root, "--hold",
+        script=script, jobs=("optimize",),
+        env={"MAX_ITERATIONS": "12", "RUN_ID": f"vqe-double-{root.name}"},
+    )
+    subprocess.run(["scancel", held_job], check=True)
+    held_rows = _wait([held_job], since)
+    assert held_rows[held_job][1].startswith("CANCELLED"), held_rows
+
+    # Simulate a SIGKILL/OOM crash that left manifest.json stuck at "running".
+    run.mark("optimize", "running")
+
+    # Submit two --resume jobs back-to-back; both share the same per-run --job-name with
+    # --dependency=singleton, so Slurm must queue job2 until job1 ends.
+    resume_env = {"MAX_ITERATIONS": None, "RUN_ID": None}
+    r1, (job1,), resume_since = _submit(
+        "--resume", run.path, script=script, jobs=("optimize",), env=resume_env
+    )
+    r2, (job2,), _ = _submit(
+        "--resume", run.path, script=script, jobs=("optimize",), env=resume_env
+    )
+    assert r1.path == r2.path == run.path
+
+    rows = _wait([job1, job2], resume_since)
+    assert rows[job1][1] == "COMPLETED" and rows[job2][1] == "COMPLETED", rows
+    # sacct rows are [JobID, State, Start, End]; verify job2 started only after job1 ended
+    # (using >= because sacct timestamps have 1-second resolution).
+    assert datetime.fromisoformat(rows[job2][2]) >= datetime.fromisoformat(rows[job1][3]), rows
+    assert run.manifest()["stages"]["optimize"]["status"] == "done"
+
+    checkpoint = read_json(run.path / "checkpoint.json")
+    result = read_json(run.result_path)
+    assert checkpoint["completed_iterations"] == 12
+    assert result == {
+        "completed_iterations": 12,
+        "last": checkpoint["last"],
+        "best": checkpoint["best"],
+    }
+    assert abs(result["last"]["theta"] - pi) < 0.1

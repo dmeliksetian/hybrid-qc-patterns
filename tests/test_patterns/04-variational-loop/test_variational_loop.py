@@ -292,6 +292,8 @@ def test_submit_writes_checkpoint_and_submits_job(tmp_path):
     assert default_call[3] == [
         "--parsable",
         "--partition=normal",
+        f"--job-name=optimize-{default_run.run_id}",
+        "--dependency=singleton",
         f"--output={default_run.logs_dir}/%j-optimize.out",
         "optimize.sbatch",
     ]
@@ -301,6 +303,8 @@ def test_submit_writes_checkpoint_and_submits_job(tmp_path):
     assert argv == [
         "--parsable",
         "--partition=debug",
+        "--job-name=optimize-vqe-custom",
+        "--dependency=singleton",
         f"--output={custom_run.logs_dir}/%j-optimize.out",
         "--time",
         "00:01:00",
@@ -340,9 +344,14 @@ def test_submit_relative_paths_and_spaces(tmp_path, root):
     assert res.returncode == 0, res.stderr
 
     first, second = read_calls()
+    expected_name = f"--job-name=optimize-{run_path.name}"
     expected_out = f"--output={run_path.resolve()}/logs/%j-optimize.out"
     assert first[0] == second[0] == str(run_path.resolve())
-    assert expected_out in first[3] and expected_out in second[3]
+    # Initial and --resume submissions must share the same per-run --job-name and singleton flag.
+    for call in (first, second):
+        assert expected_name in call[3]
+        assert "--dependency=singleton" in call[3]
+        assert expected_out in call[3]
     assert second[3][-2:] == ["--time=00:05:00", "optimize.sbatch"]
 
 
@@ -377,7 +386,52 @@ def test_submit_resume_allows_failed_and_missing_result(tmp_path):
     assert p2.returncode == 0 and "optimize job: 502" in p2.stdout
     assert sorted(p.name for p in runs.iterdir()) == ["failed", "no-result"]
     first, second = read_calls()
-    assert first[3][-1] == second[3][-1] == "optimize.sbatch"
+    assert first[3] == [
+        "--parsable",
+        "--partition=normal",
+        "--job-name=optimize-failed",
+        "--dependency=singleton",
+        f"--output={failed.logs_dir}/%j-optimize.out",
+        "optimize.sbatch",
+    ]
+    assert second[3] == [
+        "--parsable",
+        "--partition=normal",
+        "--job-name=optimize-no-result",
+        "--dependency=singleton",
+        f"--output={no_result.logs_dir}/%j-optimize.out",
+        "optimize.sbatch",
+    ]
+
+
+@needs_posix
+def test_submit_resume_allows_running_status(tmp_path):
+    # A SIGKILL/OOM leaves manifest.json at "running"; singleton lets Slurm decide if it ended.
+    env, read_calls = _make_sbatch(tmp_path, first_id=601)
+    killed = RunDir.create(tmp_path / "runs", ["optimize"], run_id="killed")
+    partial_cp = {
+        **state_mod.initial_checkpoint("killed", max_iterations=12),
+        "completed_iterations": 5, "next_theta": 2.1,
+        "last": {"theta": 1.9, "energy": -0.3}, "best": {"theta": 1.9, "energy": -0.3},
+    }
+    atomic_write_json(killed.path / "checkpoint.json", partial_cp)
+    killed.mark("optimize", "running")
+
+    proc = _run_submit("--resume", str(killed.path), env=env)
+    # Leave checkpoint.json intact and pass the per-run --job-name with --dependency=singleton.
+    assert proc.returncode == 0, proc.stderr
+    assert read_json(killed.path / "checkpoint.json") == partial_cp
+    assert f"run dir: {killed.path}" in proc.stdout and "optimize job: 601" in proc.stdout
+    (call,) = read_calls()
+    assert call[0] == str(killed.path)
+    assert call[3] == [
+        "--parsable",
+        "--partition=normal",
+        "--job-name=optimize-killed",
+        "--dependency=singleton",
+        f"--output={killed.logs_dir}/%j-optimize.out",
+        "optimize.sbatch",
+    ]
 
 
 @needs_posix
@@ -423,7 +477,6 @@ def test_submit_resume_rejects_invalid_run_dirs(tmp_path, fake_slurm):
         "corrupt_manifest": lambda r: r.manifest_path.write_text("{"),
         "wrong_run_id": lambda r: w(r.manifest_path, {**r.manifest(), "run_id": "x"}),
         "missing_stage": lambda r: w(r.manifest_path, {**r.manifest(), "stages": {}}),
-        "running": lambda r: r.mark("optimize", "running"),
         "already_done": lambda r: (r.mark("optimize", "done"), w(r.result_path, {})),
         "corrupt_checkpoint": lambda r: (r.path / "checkpoint.json").write_text("{"),
         "invalid_checkpoint": lambda r: w(

@@ -90,8 +90,6 @@ if not isinstance(stages, dict) or not isinstance(stages.get(STAGE), dict):
     sys.exit(f"manifest.json is missing stage {STAGE!r}")
 
 status = stages[STAGE].get("status")
-if status == "running":
-    sys.exit(f"stage {STAGE!r} is still running in {run.path}; stop it before resuming")
 if status == "done" and run.result_path.is_file():
     sys.exit(f"run {run.path} is already complete")
 
@@ -144,6 +142,8 @@ fi
 export RUN_DIR
 
 OPTIMIZE=$(sbatch --parsable --partition="$PARTITION" \
+    --job-name="optimize-$(basename "$RUN_DIR")" \
+    --dependency=singleton \
     --output="$RUN_DIR/logs/%j-optimize.out" \
     ${SBATCH_ARGS[@]+"${SBATCH_ARGS[@]}"} \
     optimize.sbatch)
